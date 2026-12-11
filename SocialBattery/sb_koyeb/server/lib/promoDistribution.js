@@ -2,71 +2,13 @@
 // para poder probarse por separado (server/test/promoDistribution.test.js)
 // sin arrastrar dependencias de Supabase.
 //
-//   - pickRaffleFromRatioGroups: el "grupo de 3 recursivo" que elige qué
-//     avioneta de sorteo mostrar al usuario cuando tiene varios pendientes
-//     de un mismo tier (Volt o Light). Vive en community.js/pickWithinTier.
-//
 //   - assignCandidatesBidirectional: la Ronda 2 usuario-a-usuario del
 //     reparto de notificaciones Premium/Ultra, con preferencia
 //     bidireccional por match de intereses. Vive en eventPromoPacing.js.
 //
-// Ambos son deterministas dados sus inputs y no tocan BD ni red — el
+// Son deterministas dados sus inputs y no tocan BD ni red — el
 // caller es quien resuelve datos (sortedIds, ratioById, interestsByUser…)
 // y aquí solo se toma la decisión.
-
-const { BOOST_GROUP_SIZE } = require('./adaptiveBoost');
-
-// ── Reparto de la avioneta de sorteos (community.js/pickWithinTier) ────
-//
-// Recorre los sorteos pendientes de un usuario en un mismo tier (Volt o
-// Light), en GRUPOS FIJOS de BOOST_GROUP_SIZE por peor ratio, y devuelve
-// el sorteo a servirle. Retorna null si ningún grupo llega a resolver,
-// para que el caller caiga a su fallback cronológico (rows[0]).
-//
-// Reglas por grupo:
-//   1) Si alguno del grupo coincide con los intereses del usuario, gana
-//      el de PEOR RATIO de entre los que coinciden.
-//   2) Si ninguno coincide, gana el de PEOR RATIO de los servibles del
-//      grupo. Los "no servibles" son los sorteos banner_interested_only
-//      (contratan targeting duro, no se les puede mostrar a un usuario
-//      que no matchea; en Volt esta lista es siempre vacía porque Volt
-//      no tiene banner_interested_only).
-//   3) Si todos los del grupo son banner_interested_only y ninguno
-//      matchea, se pasa al SIGUIENTE grupo de 3 y se repite.
-//
-// El caller pasa `matchesCategory(row)` y `isRestricted(row)` como
-// callbacks — dependen del row concreto y del contexto del usuario,
-// mantenerlos fuera preserva la pureza de esta función.
-function pickRaffleFromRatioGroups({
-  sortedIds,
-  rowsById,
-  ratioById,
-  matchesCategory,
-  isRestricted,
-  groupSize = BOOST_GROUP_SIZE,
-}) {
-  const byWorstRatio = (a, b) =>
-    (ratioById.get(a.raffle.id) ?? 0) - (ratioById.get(b.raffle.id) ?? 0);
-
-  for (let start = 0; start < sortedIds.length; start += groupSize) {
-    const groupIds = sortedIds.slice(start, start + groupSize);
-    const groupRows = groupIds.map(id => rowsById.get(id)).filter(Boolean);
-
-    const groupMatches = groupRows.filter(matchesCategory);
-    if (groupMatches.length) {
-      groupMatches.sort(byWorstRatio);
-      return groupMatches[0];
-    }
-
-    const groupServable = groupRows.filter(row => !isRestricted(row));
-    if (groupServable.length) {
-      groupServable.sort(byWorstRatio);
-      return groupServable[0];
-    }
-    // Todo el grupo es interested_only sin match → siguiente grupo.
-  }
-  return null;
-}
 
 // ── Match bidireccional de eventos (eventPromoPacing.js, Ronda 2) ──────
 //
@@ -141,7 +83,6 @@ function makeInterestClassifier(eventCategories, interestsByUser) {
 }
 
 module.exports = {
-  pickRaffleFromRatioGroups,
   assignCandidatesBidirectional,
   makeInterestClassifier,
 };

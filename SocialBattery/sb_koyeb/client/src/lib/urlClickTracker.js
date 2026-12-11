@@ -8,10 +8,6 @@
 //   · CommunityPage.jsx  → community.url ("🔗 Ver más")
 //   · EventDetailPage.jsx → event.url    ("🔗 Enlace")
 //
-// (Los sorteos NO tienen URL — se descartó en fase 122; para medir la
-// tracción de un sorteo se usan los premios y su valoración, no un
-// enlace externo.)
-//
 // Es CRÍTICO que el envío sobreviva a la navegación: al tapear un
 // <a target="_blank"> o incluso un enlace en la misma pestaña, la
 // petición de un fetch normal puede cancelarse cuando el navegador
@@ -34,8 +30,6 @@ const BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
 // Mapa kind → path del endpoint. Se centraliza aquí para que las
 // llamadas del cliente sean una línea y no una URL a mano.
-// Nota: los sorteos NO tienen URL (fase 122 revirtió esa idea), así que
-// solo comunidad y evento cuelgan enlaces externos que trackear.
 const PATHS = {
   community: id => `/community/communities/${encodeURIComponent(id)}/url-click`,
   event:     id => `/community/events/${encodeURIComponent(id)}/url-click`,
@@ -60,7 +54,7 @@ async function getToken() {
   return _tokenCache;
 }
 
-// Envía el ping. `kind` = 'community' | 'event' | 'raffle'. No lanza:
+// Envía el ping. `kind` = 'community' | 'event'. No lanza:
 // cualquier error se silencia. No devuelve nada útil — es fire-and-forget.
 export async function trackUrlClick(kind, id) {
   const build = PATHS[kind];

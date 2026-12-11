@@ -14,30 +14,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  pickRaffleFromRatioGroups,
   assignCandidatesBidirectional,
   makeInterestClassifier,
 } = require('../lib/promoDistribution');
 
 // ─── Helpers (copiados del fichero original) ──────────────────────────
-function raffleRow({ id, categories = [], banner_interested_only = false, community_id = 'C' }) {
-  return {
-    raffle: { id, community_id, banner_interested_only, community: { categories } },
-  };
-}
-
-function buildRafflePickInput(rows, ratios, userInterests) {
-  const sortedIds = rows.map(r => r.raffle.id).sort((a, b) => (ratios[a] ?? 0) - (ratios[b] ?? 0));
-  const rowsById = new Map(rows.map(r => [r.raffle.id, r]));
-  const ratioById = new Map(Object.entries(ratios));
-  const ownInterests = new Set(userInterests);
-  return {
-    sortedIds, rowsById, ratioById,
-    matchesCategory: row => (row.raffle.community?.categories || []).some(cat => ownInterests.has(cat)),
-    isRestricted: row => row.raffle.banner_interested_only === true,
-  };
-}
-
 function makeMeta({ id, remaining = 50, excluded = [], categories = [] }) {
   return {
     id, remaining,
@@ -48,114 +29,6 @@ function makeMeta({ id, remaining = 50, excluded = [], categories = [] }) {
 }
 
 const makeCandidate = (userId) => ({ userId });
-
-// ─── pickRaffleFromRatioGroups — bordes duros ─────────────────────────
-
-test('pickRaffle: sortedIds con id ausente de rowsById se ignora (fila desaparecida)', () => {
-  // Regresión: si un raffle desaparece entre la carga y el pick (race
-  // de eliminación), sortedIds puede contener un id sin entrada en
-  // rowsById. Debe ignorarse sin romper el pick.
-  const rows = [
-    raffleRow({ id: 'r1', categories: ['cine'] }),
-    raffleRow({ id: 'r2', categories: ['deporte'] }),
-  ];
-  const input = buildRafflePickInput(rows, { r1: 0.5, r2: 0.2 }, ['deporte']);
-  // Inyectamos un 'fantasma' al principio de sortedIds — id que no está en rowsById.
-  input.sortedIds = ['fantasma', ...input.sortedIds];
-  const picked = pickRaffleFromRatioGroups(input);
-  assert.equal(picked?.raffle.id, 'r2', 'debe ignorar el id fantasma y seguir con los que sí existen');
-});
-
-test('pickRaffle: groupSize=1 — cada raffle es su propio "grupo"', () => {
-  // Con groupSize=1, el mecanismo de "peor ratio dentro del grupo"
-  // colapsa: cada grupo tiene un solo elemento. Si el primero no
-  // matchea y está restringido, se pasa al siguiente uno a uno.
-  const rows = [
-    raffleRow({ id: 'r1', categories: ['x'], banner_interested_only: true }),
-    raffleRow({ id: 'r2', categories: ['y'], banner_interested_only: true }),
-    raffleRow({ id: 'r3', categories: ['z'] }),
-  ];
-  const input = buildRafflePickInput(rows, { r1: 0.1, r2: 0.2, r3: 0.9 }, []);
-  const picked = pickRaffleFromRatioGroups({ ...input, groupSize: 1 });
-  assert.equal(picked?.raffle.id, 'r3', 'r1 y r2 restringidos sin match; solo r3 servible');
-});
-
-test('pickRaffle: ratio ausente en ratioById cuenta como 0 (peor posible)', () => {
-  // El comparador usa `?? 0` — un sorteo sin entrada en ratioById se
-  // interpreta como "sin servir ninguna todavía" y sale como el más
-  // necesitado.
-  const rows = [
-    raffleRow({ id: 'r1' }),
-    raffleRow({ id: 'r2' }),
-  ];
-  const input = buildRafflePickInput(rows, { r1: 0.5 /* r2 sin entrada */ }, []);
-  const picked = pickRaffleFromRatioGroups(input);
-  assert.equal(picked?.raffle.id, 'r2');
-});
-
-test('pickRaffle: dos raffles empatan en ratio → el de sortedIds primero gana (estable)', () => {
-  // Determinismo: dos ratios idénticos, el orden lo decide sortedIds
-  // (que ya viene ordenado por el caller). No debe fluctuar entre llamadas.
-  const rows = [
-    raffleRow({ id: 'A' }),
-    raffleRow({ id: 'B' }),
-    raffleRow({ id: 'C' }),
-  ];
-  const input = buildRafflePickInput(rows, { A: 0.2, B: 0.2, C: 0.9 }, []);
-  const picks = new Set();
-  for (let i = 0; i < 10; i++) {
-    picks.add(pickRaffleFromRatioGroups(input)?.raffle.id);
-  }
-  assert.equal(picks.size, 1, 'el pick debe ser determinista');
-});
-
-test('pickRaffle: ratios con NaN/undefined no rompen el sort (tratados como 0)', () => {
-  const rows = [
-    raffleRow({ id: 'r1' }),
-    raffleRow({ id: 'r2' }),
-  ];
-  const input = buildRafflePickInput(rows, { r1: NaN, r2: 0.5 }, []);
-  // NaN en el comparador daría NaN al restar → sort inestable. La función
-  // usa `?? 0` que NO cubre NaN. Verificamos al menos que NO lanza y
-  // devuelve UN raffle (aunque el orden con NaN sea implementación-defined).
-  const picked = pickRaffleFromRatioGroups(input);
-  assert.ok(picked, 'no debe devolver null si hay raffles servibles');
-  assert.ok(['r1', 'r2'].includes(picked.raffle.id));
-});
-
-test('pickRaffle: grupo de más de groupSize (7 raffles con groupSize=3) → 3 grupos', () => {
-  // Los 3 primeros por peor ratio son el primer grupo; si nadie
-  // matchea/es servible ahí, va a los 3 siguientes; y así.
-  const rows = [
-    raffleRow({ id: 'r1', banner_interested_only: true }),
-    raffleRow({ id: 'r2', banner_interested_only: true }),
-    raffleRow({ id: 'r3', banner_interested_only: true }),
-    raffleRow({ id: 'r4', banner_interested_only: true }),
-    raffleRow({ id: 'r5', banner_interested_only: true }),
-    raffleRow({ id: 'r6', banner_interested_only: true }),
-    raffleRow({ id: 'r7', categories: ['ok'] }), // solo r7 servible al no ser interest-only
-  ];
-  const input = buildRafflePickInput(rows,
-    { r1: 0.1, r2: 0.15, r3: 0.2, r4: 0.25, r5: 0.3, r6: 0.35, r7: 0.9 },
-    []
-  );
-  const picked = pickRaffleFromRatioGroups(input);
-  assert.equal(picked?.raffle.id, 'r7', 'debe recorrer los 3 grupos y devolver el único servible');
-});
-
-test('pickRaffle: pickRaffle no muta rows ni sortedIds (side-effect-free)', () => {
-  const rows = [
-    raffleRow({ id: 'r1', categories: ['cine'] }),
-    raffleRow({ id: 'r2', categories: ['deporte'] }),
-    raffleRow({ id: 'r3', categories: ['viajes'] }),
-  ];
-  const input = buildRafflePickInput(rows, { r1: 0.1, r2: 0.5, r3: 0.9 }, ['deporte']);
-  const originalSorted = [...input.sortedIds];
-  const originalRatios = new Map(input.ratioById);
-  pickRaffleFromRatioGroups(input);
-  assert.deepEqual(input.sortedIds, originalSorted, 'sortedIds no debe mutar');
-  assert.deepEqual([...input.ratioById.entries()], [...originalRatios.entries()], 'ratioById no debe mutar');
-});
 
 // ─── assignCandidatesBidirectional — bordes duros ─────────────────────
 

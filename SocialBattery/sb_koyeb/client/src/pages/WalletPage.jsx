@@ -60,7 +60,7 @@ function ConnectSection({ isEnterprise }) {
           </button>
         </>
       ) : (
-        <button type="button" onClick={() => navigate('/shop')} className="text-xs text-accent-glow underline">{t('raffle.goShop')}</button>
+        <button type="button" onClick={() => navigate('/shop')} className="text-xs text-accent-glow underline">{t('common.goShop')}</button>
       )}
       {error && <p className="text-xs text-red-400">{error}</p>}
     </section>
@@ -196,7 +196,7 @@ export default function WalletPage() {
               {me.holds.map(h => (
                 <li key={h.id} className="flex items-center justify-between bg-surface-card border border-surface-border rounded-xl px-3 py-2 text-sm">
                   <span className="text-surface-text">
-                    {h.kind === 'event' ? t('wallet.holdEvent', { plan: h.plan }) : t('wallet.holdRaffle')}
+                    {t('wallet.holdEvent', { plan: h.plan })}
                     <span className="text-surface-muted"> · {t('wallet.units', { n: h.units_contracted })}</span>
                   </span>
                   <span className="font-mono text-surface-muted">{formatEuros(h.amount_cents, lang)}</span>

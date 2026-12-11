@@ -6,7 +6,7 @@ import { PAYMENTS_ENABLED } from '../lib/features';
 import { useTranslation } from '../i18n';
 
 // Saldo publicitario en línea para las pantallas de contratar campaña
-// (EventAdConfigPage / RaffleAdAudiencePage). Si los pagos no están activos
+// (EventAdConfigPage). Si los pagos no están activos
 // en el servidor (PAYMENTS_ENABLED) no pinta nada: las campañas siguen
 // siendo gratis como antes.
 export default function WalletInline({ neededCents = 0, warn = true, forceInsufficient = false }) {

@@ -363,7 +363,7 @@ function EndPromotionModal({ event, onClose, onEnded }) {
     try {
       const data = await api.post(`/community/events/${event.id}/end-promotion`, {});
       showToast(data.charged_cents || data.refunded_cents
-        ? t('raffle.promoSettled', { charged: formatEurFromCents(data.charged_cents), refunded: formatEurFromCents(data.refunded_cents) })
+        ? t('common.promoSettled', { charged: formatEurFromCents(data.charged_cents), refunded: formatEurFromCents(data.refunded_cents) })
         : t('eventDetail.endedToast'), 'success');
       onEnded?.(data.event);
       onClose();

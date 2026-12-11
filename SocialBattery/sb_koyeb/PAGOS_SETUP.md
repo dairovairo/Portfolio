@@ -22,8 +22,8 @@ Límites de la versión gratuita, para que nadie acapare la publicidad:
 | Promociones por cuenta cada 30 días (las renovaciones cuentan) | 4 | `server/lib/freePromo.js` |
 | Promociones en marcha a la vez por cuenta | 2 | `server/lib/freePromo.js` |
 | Personas por promoción | 500 | `server/lib/freePromo.js` |
-| Actividades activas por cuenta | 8 | `server/lib/entitlements.js` |
-| Actividades activas por comunidad | 4 | `server/lib/entitlements.js` |
+| Eventos activos por cuenta | 8 | `server/lib/entitlements.js` |
+| Eventos activos por comunidad | 4 | `server/lib/entitlements.js` |
 
 ### Para empezar a cobrar más adelante
 
@@ -60,11 +60,11 @@ Supabase, Stripe, Google Play Console y Railway, en este orden.
 | Suscripción Volt (1,99 €/mes) y Enterprise (4,99 €/mes) | Stripe (suscripción) | Play (suscripción) | `subscriptions`, que actualiza `users.is_volt_subscriber` y `users.is_enterprise` |
 
 **Saldo prepago:**
-1. Al lanzar una campaña (evento Premium/Ultra o sorteo Light) se **reserva** el importe
+1. Al lanzar una campaña (evento Premium o Ultra) se **reserva** el importe
    máximo: unidades contratadas × precio unitario. Si no hay saldo suficiente, la API
    responde 402 y la app ofrece recargar.
-2. Al terminar la campaña (la finalizas tú, la renuevas, empieza el evento, se sortea
-   o vence el sorteo, se cancela, o se entrega todo lo contratado) se **liquida**. Se
+2. Al terminar la campaña (la finalizas tú, la renuevas, empieza el evento, se cancela
+   o se entrega todo lo contratado) se **liquida**. Se
    cobra solo lo entregado y el resto vuelve al saldo. Lo hace el cron
    `jobs/settleAdHolds.js` cada 10 minutos, y las rutas de finalizar, renovar y cancelar
    lo hacen al momento.
@@ -77,12 +77,9 @@ Supabase, Stripe, Google Play Console y Railway, en este orden.
 |---|---|
 | Evento Premium | 2 cts por notificación entregada |
 | Evento Ultra | 2 cts por notificación + 1 ct por banner visto |
-| Sorteo Light | 2 cts por banner visto |
-| Sorteo Community | 10 € fijos al crearlo, y requiere Enterprise |
-| Sorteo Volt | Gratis; la comunidad necesita 10 miembros con suscripción Volt |
 
 **Aportaciones a comunidades:** van directas a la cuenta de Stripe del creador (Stripe
-Connect), sin comisión y sin dar ventaja en los sorteos. Requieren Enterprise.
+Connect), sin comisión y sin dar ventajas en la app. Requieren Enterprise.
 
 El servidor **nunca** acredita nada por lo que diga la app. Cada pago se verifica con
 Stripe o con la API de Google Play. Además, es idempotente: un webhook repetido no
@@ -97,8 +94,9 @@ En el SQL Editor, ejecuta **en este orden y antes de desplegar el código**:
 1. `supabase_schema_phase134_wallet_payments.sql`
 2. `supabase_schema_phase135_ads_raffles_overhaul.sql`
 3. `supabase_schema_phase136_free_launch.sql`
+4. `supabase_schema_phase137_remove_raffles.sql`
 
-Las tres se pueden volver a ejecutar sin problemas.
+Las cuatro se pueden volver a ejecutar sin problemas.
 
 ## 2. Stripe (cobros en la web)
 
@@ -196,8 +194,7 @@ GOOGLE_PLAY_PACKAGE_NAME=com.socialbattery.app
 ```
 
 `PAYMENTS_ENABLED=true` es lo último que se activa: a partir de ese momento las
-campañas Premium/Ultra/Light reservan saldo, el sorteo Community cuesta 10 € y se aplican
-las ventajas de Volt y Enterprise. Mientras esté apagado, todo es gratis para todos.
+campañas Premium/Ultra reservan saldo y se aplican las ventajas de Volt y Enterprise. Mientras esté apagado, todo es gratis para todos.
 
 ## 5. Impuestos y comisiones
 
@@ -217,10 +214,6 @@ las ventajas de Volt y Enterprise. Mientras esté apagado, todo es gratis para t
   el dinero va a otra persona y SocialBattery no cobra nada. Antes de activarlo, comprueba
   que encaja con la política de pagos de Google Play (no está confirmado). Si no encajara,
   se puede dejar solo en la web.
-- **Papeletas ×3 de Volt.** Participar es gratis para todos, pero una suscripción de pago
-  da más papeletas. Es el punto más delicado de los sorteos: confírmalo con un abogado.
-  Para quitarlo, pon `VOLT_TICKETS = 1` en `server/lib/raffles.js` y en
-  `client/src/lib/raffleTiers.js`, y cambia los textos que lo mencionan.
 - **Reembolsos de Google Play.** Se gestionan desde Play Console. El saldo no se
   descuenta automáticamente; para eso haría falta la API de *voided purchases*. Los
   reembolsos de Stripe sí se descuentan solos.

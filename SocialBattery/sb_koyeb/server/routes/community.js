@@ -9,16 +9,8 @@ const { notifyUsers, getMutedUserIds } = require('../lib/webpush');
 const { parseReminderMinutes } = require('../lib/reminderLeadTime');
 const { runEventPromoPacingTick } = require('../jobs/eventPromoPacing');
 const { addYears, addMonths } = require('../lib/dateRangeLimits');
-const { BOOST_GROUP_SIZE } = require('../lib/adaptiveBoost');
-const raffleLib = require('../lib/raffles');
-const { createDrawSecret, drawRaffle, redrawPrize, getVerification, entryKey } = require('../lib/raffleDraw');
-const { buildRaffleRules } = require('../lib/raffleRules');
-const { notifyRaffleDrawn } = require('../lib/raffleNotifications');
 const connect = require('../lib/connect');
-const { pickRaffleFromRatioGroups } = require('../lib/promoDistribution');
 const wallet = require('../lib/wallet');
-const { RAFFLE_AD_PRICING } = require('../lib/adPricing');
-const { COMMUNITY_RAFFLE_FEE_CENTS } = require('../lib/billingCatalog');
 const { fetchAll, selectInChunks } = require('../lib/paginate');
 const audience = require('../lib/audience');
 const entitlements = require('../lib/entitlements');
@@ -1060,31 +1052,15 @@ router.get('/communities', requireAuth, async (req, res) => {
         .order('community_id').order('user_id'));
     }
 
-    // Sorteo activo: aún no sorteado (drawn_at IS NULL) y no ha llegado su
-    // fecha de cierre. Evento próximo: al menos un evento de la comunidad
+    // Evento próximo: al menos un evento de la comunidad
     // que todavía no ha terminado (mismo criterio que isUpcomingEvent en
     // el frontend: ends_at si existe, si no event_date).
     const nowIso = new Date().toISOString();
-    const communitiesWithActiveRaffle = new Set();
     const communitiesWithUpcomingEvent = new Set();
     if (communityIds.length > 0) {
-      // community_raffles solo es legible por RLS para miembros de esa
-      // comunidad (ver phase79); aquí necesitamos el flag para TODAS las
-      // comunidades listadas, incluidas las que el usuario aún no se ha
-      // unido, así que se usa el cliente de servicio (bypassa RLS), igual
-      // que el resto de rutas de sorteos.
-      const activeRaffles = await fetchAll(() => supabase
-        .from('community_raffles')
-        .select('id, community_id')
-        .is('drawn_at', null)
-        .gt('ends_at', nowIso)
-        .order('id'));
-      activeRaffles.forEach(r => communitiesWithActiveRaffle.add(r.community_id));
-
       // community_events es pública (cualquiera puede ver eventos de
       // cualquier comunidad, sea o no miembro), pero se usa igualmente el
-      // cliente de servicio aquí para no depender de la política RLS y
-      // mantener el mismo criterio que la consulta de sorteos de arriba.
+      // cliente de servicio aquí para no depender de la política RLS.
       const upcomingEvents = await fetchAll(() => supabase
         .from('community_events')
         .select('id, community_id')
@@ -1113,7 +1089,6 @@ router.get('/communities', requireAuth, async (req, res) => {
         admin_ids: members.filter(m => m.role === 'admin').map(m => m.user_id),
         current_user_role: comm.creator_id === userId ? 'admin' : currentMembership?.role || null,
         is_admin: comm.creator_id === userId || currentMembership?.role === 'admin',
-        has_active_raffle: communitiesWithActiveRaffle.has(comm.id),
         has_upcoming_event: communitiesWithUpcomingEvent.has(comm.id),
       };
     });
@@ -1363,38 +1338,6 @@ router.patch('/communities/:id', requireAuth, uploadCommunityCover, async (req, 
     if (handleExpectedError(res, err)) return;
     console.error('[community] PATCH /communities/:id error:', err);
     res.status(500).json({ error: communityErrorMessage(err, 'Error al actualizar la comunidad') });
-  }
-});
-
-// ── GET /api/community/communities/:id/raffle-audience — tamaño de audiencia
-//    para la configuración de publicidad de un sorteo Light ────────────────
-// Usuarios a los que puede llegar el banner (ni miembros, ni el creador, ni
-// suscriptores sin anuncios) y cuántos comparten las categorías del sorteo
-// (?categories=<JSON>; si no llegan, las de la comunidad).
-router.get('/communities/:id/raffle-audience', requireAuth, async (req, res) => {
-  const { id } = req.params;
-  try {
-    const { data: community, error } = await supabase
-      .from('communities').select('id, categories').eq('id', id).maybeSingle();
-    if (error) throw error;
-    if (!community) return res.status(404).json({ error: 'Comunidad no encontrada' });
-
-    const categories = raffleLib.effectiveCategories(parseCategories(req.query.categories), community.categories);
-    const [users, freeUnits, quota] = await Promise.all([
-      raffleLib.getLightAudience({ communityId: id, creatorId: req.user.id }),
-      wallet.getFreeUnits(req.user.id, 'raffle', req.query.raffle_id || null),
-      freePromo.getStatus(req.user.id, req.query.raffle_id || null),
-    ]);
-    res.json({
-      total: users.length,
-      interested: categories.length ? users.filter(u => audience.matchesInterests(u, categories)).length : null,
-      categories_defined: categories.length > 0,
-      free_units: freeUnits,
-      free_promo: quota,
-    });
-  } catch (err) {
-    console.error('[community] GET /communities/:id/raffle-audience error:', err);
-    res.status(500).json({ error: 'Error al calcular la audiencia' });
   }
 });
 
@@ -2984,177 +2927,10 @@ router.delete('/communities/:id/messages/:messageId/vote', requireAuth, async (r
   }
 });
 
-// ══════════════════════════════════════════════════════════════════════════
-// SORTEOS DE COMUNIDAD
-
-const raffleImageUpload = createImageUpload({ maxSizeMb: 5 });
-// Fase 122 — el POST de sorteo ahora puede subir además hasta N fotos
-// de premios (nombre de campo `prize_image`). El cliente ordena las
-// imágenes con un `image_index` dentro del JSON `prizes` para casarlas
-// con el premio correcto — ver POST /communities/:id/raffles. El límite
-// blando de 20 imágenes por request es un cinturón contra abuso, no una
-// restricción de negocio (el frontend cap N=10 premios).
-function uploadRaffleAssets(req, res, next) {
-  raffleImageUpload.fields([
-    { name: 'image', maxCount: 1 },        // portada del sorteo
-    { name: 'prize_image', maxCount: 20 }, // imagen(es) de premios
-  ])(req, res, err => {
-    if (!err) return next();
-    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
-    return res.status(status).json({ error: err.message || 'No se pudo subir la foto' });
-  });
-}
-// Fase 119: agregación de likes por sorteo. Devuelve { likeCountByRaffle,
-// likedRaffleIds } donde likedRaffleIds es el conjunto de ids que el
-// usuario actual ha marcado con like — mismo patrón que
-// community_event_likes/enrichEvents.
-async function getRaffleLikeAggregates(raffleIds, currentUserId = null) {
-  const likeCountByRaffle = {};
-  const likedRaffleIds = new Set();
-  if (!raffleIds.length) return { likeCountByRaffle, likedRaffleIds };
-  const rows = await selectInChunks(raffleIds, ids => supabase
-    .from('community_raffle_likes')
-    .select('raffle_id, user_id')
-    .in('raffle_id', ids)
-    .order('raffle_id').order('user_id'));
-  for (const row of rows) {
-    likeCountByRaffle[row.raffle_id] = (likeCountByRaffle[row.raffle_id] || 0) + 1;
-    if (currentUserId && row.user_id === currentUserId) {
-      likedRaffleIds.add(row.raffle_id);
-    }
-  }
-  return { likeCountByRaffle, likedRaffleIds };
-}
-
-// Fase 122 — carga los premios de un lote de sorteos, con los datos del
-// ganador de cada uno. Map raffleId → array de premios. Los sorteos anteriores
-// a la fase 122 no tienen filas y salen como [].
-async function fetchRafflePrizes(raffleIds) {
-  const map = new Map();
-  const rows = await selectInChunks(raffleIds, ids => supabase
-    .from('community_raffle_prizes')
-    .select('id, raffle_id, position, title, image_url, value_cents, requires_goal, claim_status, claim_deadline, claimed_at, delivered_at, received_at, winner:winner_id(id, username, avatar_url)')
-    .in('raffle_id', ids)
-    .order('raffle_id').order('position'));
-  for (const { raffle_id, ...prize } of rows) {
-    if (!map.has(raffle_id)) map.set(raffle_id, []);
-    map.get(raffle_id).push(prize);
-  }
-  return map;
-}
-
-const RAFFLE_COLUMNS = `
-  id, community_id, creator_id, title, description, image_url,
-  ends_at, drawn_at, created_at, tier, categories, banner_views_contracted,
-  banner_interested_only, promo_ended_at, requires_entry, goal_cents,
-  organizer_name, organizer_contact, rules_text, draw_commit, draw_seed, draw_entries,
-  winner:winner_id(id, username, avatar_url)
-`;
-
-// Completa y serializa una lista de sorteos (filas de RAFFLE_COLUMNS).
-async function serializeRaffles(raffles, userId) {
-  const ids = raffles.map(r => r.id);
-  const [bannerSentCounts, likes, prizesByRaffle, participation, raised] = await Promise.all([
-    raffleLib.getBannerSentCounts(ids),
-    getRaffleLikeAggregates(ids, userId),
-    fetchRafflePrizes(ids),
-    raffleLib.getParticipationInfo(raffles, userId),
-    raffleLib.getRaisedByRaffle(raffles),
-  ]);
-  return raffles.map(r => serializeRaffle(r, {
-    ...participation.get(r.id),
-    currentUserId: userId,
-    bannerViewsSent: bannerSentCounts[r.id] || 0,
-    likeCount: likes.likeCountByRaffle[r.id] || 0,
-    likedByMe: likes.likedRaffleIds.has(r.id),
-    prizes: prizesByRaffle.get(r.id) || [],
-    raisedCents: raised.get(r.id) ?? null,
-  }));
-}
-
-function serializeRaffle(raffle, { participantCount, entered, isEligible, currentUserId, bannerViewsSent, likeCount, likedByMe, prizes = [], raisedCents = null }) {
-  const tier = raffleLib.normalizeRaffleTier(raffle.tier);
-  const tierMeta = raffleLib.RAFFLE_TIERS[tier];
-  const isCreator = raffle.creator_id === currentUserId;
-
-  // El estado de entrega de cada premio solo lo ven el organizador y quien
-  // lo ha ganado.
-  const prizeArray = [...prizes]
-    .sort((a, b) => (a.position || 0) - (b.position || 0))
-    .map(p => {
-      const isMine = Boolean(p.winner) && p.winner.id === currentUserId;
-      return isCreator || isMine ? { ...p, is_mine: isMine } : {
-        id: p.id,
-        position: p.position,
-        title: p.title,
-        image_url: p.image_url,
-        value_cents: p.value_cents,
-        requires_goal: p.requires_goal,
-        winner: p.winner,
-        is_mine: false,
-      };
-    });
-
-  return {
-    id: raffle.id,
-    community_id: raffle.community_id,
-    title: raffle.title,
-    description: raffle.description,
-    image_url: raffle.image_url,
-    categories: Array.isArray(raffle.categories) ? raffle.categories : [],
-    ends_at: raffle.ends_at,
-    created_at: raffle.created_at,
-    drawn_at: raffle.drawn_at,
-    prizes: prizeArray,
-    is_drawn: !!raffle.drawn_at,
-    // Ganador "principal": el del primer premio adjudicado o, en sorteos
-    // anteriores a la fase 122, el único que había.
-    winner: prizeArray.length ? (prizeArray.find(p => p.winner)?.winner || null) : (raffle.winner || null),
-    participant_count: raffle.drawn_at && raffle.draw_entries != null ? raffle.draw_entries : participantCount ?? null,
-    tier,
-    tier_label: tierMeta.label,
-    tier_rules: tierMeta.rules,
-    price_cents: tierMeta.price_cents,
-    banner_views_contracted: raffle.banner_views_contracted ?? null,
-    banner_views_sent: bannerViewsSent ?? 0,
-    like_count: likeCount ?? 0,
-    liked_by_current_user: !!likedByMe,
-    banner_interested_only: !!raffle.banner_interested_only,
-    promo_ended_at: raffle.promo_ended_at || null,
-    is_creator: isCreator,
-    can_participate: !isCreator && !!isEligible,
-    requires_entry: !!raffle.requires_entry,
-    entered: !!entered,
-    goal_cents: raffle.goal_cents ?? null,
-    raised_cents: raffle.goal_cents ? raisedCents ?? 0 : null,
-    organizer_name: raffle.organizer_name || null,
-    organizer_contact: raffle.organizer_contact || null,
-    rules_text: raffle.rules_text || null,
-    draw_commit: raffle.draw_commit || null,
-    draw_seed: raffle.drawn_at ? raffle.draw_seed || null : null,
-  };
-}
-
-// Datos mínimos de la comunidad para las tarjetas de descubrimiento.
-function withCommunity(serialized, rows) {
-  return serialized.map((raffle, i) => {
-    const c = rows[i].community;
-    return {
-      ...raffle,
-      community: c ? {
-        id: c.id,
-        name: c.name,
-        cover_image_url: c.cover_image_url,
-        categories: Array.isArray(c.categories) ? c.categories : [],
-      } : null,
-    };
-  });
-}
-
 // ── Hilo de comunidad (posts de foto/vídeo/texto + comentarios) ────────────
 // Solo el CREADOR de la comunidad puede publicar en el hilo; cualquier
 // miembro puede comentar. Mismo criterio de pertenencia que el chat
-// (requireCommunityMembership) y de creador que los sorteos.
+// (requireCommunityMembership).
 
 function serializeCommunityPost(row, { commentCount = 0 } = {}) {
   return {
@@ -3506,531 +3282,6 @@ router.delete('/communities/:id/posts/:postId/comments/:commentId', requireAuth,
   }
 });
 
-// ── POST /api/community/raffles/:id/like — toggle like en sorteo ─────────
-// Réplica exacta de POST /events/:id/like. La tabla community_raffle_likes
-// tiene PK compuesta (raffle_id, user_id), así que el "estado" del like es
-// "existe la fila o no"; togglear es DELETE si existía, INSERT si no.
-router.post('/raffles/:id/like', requireAuth, async (req, res) => {
-  const { id } = req.params;
-  const userId = req.user.id;
-
-  try {
-    await ensurePublicProfile(req.user);
-
-    const { data: raffle, error: raffleError } = await supabase
-      .from('community_raffles')
-      .select('id')
-      .eq('id', id)
-      .maybeSingle();
-
-    if (raffleError) throw raffleError;
-    if (!raffle) return res.status(404).json({ error: 'Sorteo no encontrado' });
-
-    const { data: existing, error: existingError } = await supabase
-      .from('community_raffle_likes')
-      .select('raffle_id')
-      .eq('raffle_id', id)
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    if (existingError) throw existingError;
-
-    if (existing) {
-      const { error } = await supabase
-        .from('community_raffle_likes')
-        .delete()
-        .eq('raffle_id', id)
-        .eq('user_id', userId);
-      if (error) throw error;
-      return res.json({ liked: false });
-    }
-
-    const { error } = await supabase
-      .from('community_raffle_likes')
-      .insert({ raffle_id: id, user_id: userId });
-    if (error) throw error;
-    res.json({ liked: true });
-  } catch (err) {
-    console.error('[community] POST /raffles/:id/like error:', err);
-    res.status(500).json({ error: communityErrorMessage(err, 'Error al cambiar el like') });
-  }
-});
-
-// ── GET /api/community/raffles/ranking — histórico global de sorteos ──────
-// Incluye finalizados y sorteados; como mucho los 300 más recientes.
-router.get('/raffles/ranking', requireAuth, async (req, res) => {
-  try {
-    const { data, error } = await supabase
-      .from('community_raffles')
-      .select(`${RAFFLE_COLUMNS}, community:community_id(id, name, cover_image_url, categories)`)
-      .order('created_at', { ascending: false })
-      .limit(300);
-    if (error) throw error;
-    res.json({ raffles: withCommunity(await serializeRaffles(data || [], req.user.id), data || []) });
-  } catch (err) {
-    console.error('[community] GET /raffles/ranking', err);
-    res.status(500).json({ error: 'Error al obtener el ranking de sorteos' });
-  }
-});
-
-// ── GET /api/community/raffles — descubrimiento global de sorteos ──────────
-// Sorteos activos de todas las comunidades ("Actividades → Sorteos"). Con el
-// cliente de servicio, para mostrar también los de comunidades ajenas.
-router.get('/raffles', requireAuth, async (req, res) => {
-  try {
-    const rows = await fetchAll(() => supabase
-      .from('community_raffles')
-      .select(`${RAFFLE_COLUMNS}, community:community_id(id, name, cover_image_url, categories)`)
-      .is('drawn_at', null)
-      .gt('ends_at', new Date().toISOString())
-      .order('created_at', { ascending: false }).order('id'));
-    res.json({ raffles: withCommunity(await serializeRaffles(rows, req.user.id), rows) });
-  } catch (err) {
-    console.error('[community] GET /raffles', err);
-    res.status(500).json({ error: 'Error al obtener los sorteos' });
-  }
-});
-
-// ── GET /api/community/communities/:id/raffles — listar sorteos ────────────
-// Se ven también sin ser miembro (para animar a unirse).
-router.get('/communities/:id/raffles', requireAuth, async (req, res) => {
-  try {
-    const { data, error } = await supabase
-      .from('community_raffles')
-      .select(RAFFLE_COLUMNS)
-      .eq('community_id', req.params.id)
-      .order('created_at', { ascending: false });
-    if (error) throw error;
-    res.json({ raffles: await serializeRaffles(data || [], req.user.id) });
-  } catch (err) {
-    console.error('[community] GET /communities/:id/raffles', err);
-    res.status(500).json({ error: 'Error al obtener los sorteos' });
-  }
-});
-
-const PRIZE_MAX_PER_RAFFLE = 10;
-
-// Valida los premios que manda el cliente: JSON con {title, value_cents,
-// requires_goal, has_image, image_index}; image_index apunta a un fichero de
-// req.files.prize_image.
-function readPrizes(body, files) {
-  const fail = (message) => { throw new eventPromotion.PromotionInputError(message); };
-  let raw;
-  try {
-    raw = JSON.parse(body.prizes || '[]');
-  } catch {
-    fail('Los premios llegaron en formato inválido');
-  }
-  if (!Array.isArray(raw) || raw.length < 1) fail('Añade al menos un premio al sorteo');
-  if (raw.length > PRIZE_MAX_PER_RAFFLE) fail(`Puedes añadir hasta ${PRIZE_MAX_PER_RAFFLE} premios por sorteo`);
-
-  return raw.map((prize, i) => {
-    const title = String(prize?.title || '').trim();
-    if (!title || title.length > 120) fail(`Premio ${i + 1}: el nombre es obligatorio (máx. 120 caracteres)`);
-    let valueCents = null;
-    if (prize.value_cents != null && prize.value_cents !== '' && prize.value_cents !== false) {
-      valueCents = Number.parseInt(prize.value_cents, 10);
-      if (!Number.isFinite(valueCents) || valueCents < 0) fail(`Premio ${i + 1}: la valoración económica no es válida`);
-    }
-    let imageFile = null;
-    if (prize.has_image) {
-      imageFile = files[Number.parseInt(prize.image_index, 10)] || null;
-      if (!imageFile) fail(`Premio ${i + 1}: falta la foto adjunta`);
-    }
-    return { title, value_cents: valueCents, requires_goal: prize.requires_goal === true, imageFile };
-  });
-}
-
-function readBannerViews(value) {
-  const views = Number.parseInt(value, 10);
-  if (!Number.isFinite(views) || views < raffleLib.BANNER_VIEWS_MIN || views > raffleLib.BANNER_VIEWS_MAX) {
-    throw new eventPromotion.PromotionInputError(
-      `Elige cuántas visualizaciones quieres contratar (entre ${raffleLib.BANNER_VIEWS_MIN} y ${raffleLib.BANNER_VIEWS_MAX})`);
-  }
-  return views;
-}
-
-// Publicidad de un sorteo Light: visualizaciones (recortadas a la audiencia
-// que existe) y reserva de saldo.
-async function planLightCampaign({ body, communityId, userId, categories, targetId = null }) {
-  const interestedOnly = String(body.banner_interested_only) === 'true';
-  if (interestedOnly && !categories.length) {
-    throw new eventPromotion.PromotionInputError('Ni el sorteo ni la comunidad tienen categorías de intereses definidas: no se puede filtrar por interesados');
-  }
-  const requested = freePromo.capUnits(readBannerViews(body.banner_views_contracted));
-  const users = await raffleLib.getLightAudience({ communityId, creatorId: userId });
-  const reachable = interestedOnly ? users.filter(u => audience.matchesInterests(u, categories)).length : users.length;
-  const views = audience.clampContracted(requested, reachable);
-  const unitPriceCents = RAFFLE_AD_PRICING.light.unitPriceCents;
-  const freeUnits = await wallet.getFreeUnits(userId, 'raffle', targetId);
-  return {
-    interestedOnly,
-    views,
-    amountCents: Math.max(0, views - freeUnits) * unitPriceCents,
-    hold: { userId, kind: 'raffle', plan: 'light', unitPriceCents, units: views, freeUnits },
-  };
-}
-
-// Un organizador con un premio reclamado como no entregado no puede abrir
-// más sorteos hasta resolverlo.
-async function assertNoDisputedPrizes(userId) {
-  const { count, error } = await supabase
-    .from('community_raffle_prizes')
-    .select('id, raffle:raffle_id!inner(creator_id)', { count: 'exact', head: true })
-    .eq('claim_status', 'disputed').eq('raffle.creator_id', userId);
-  if (error) throw error;
-  if (count) {
-    throw new entitlements.EntitlementError(
-      'Tienes un premio reclamado por su ganador. Resuélvelo antes de crear otro sorteo.',
-      { code: 'disputed_prize' });
-  }
-}
-
-// Requisitos del sorteo Community: meta de aportaciones y, si hay pagos, que
-// la comunidad pueda recibirlas.
-async function readCommunityGoal({ body, prizes, community, userId }) {
-  if (!wallet.paymentsEnabled()) return null;
-  const fail = (message) => { throw new eventPromotion.PromotionInputError(message); };
-  const goal = Number.parseInt(body.goal_cents, 10);
-  if (!Number.isFinite(goal) || goal < 500 || goal > 1000000) fail('La meta debe estar entre 5 € y 10.000 €');
-  if (!prizes.some(p => p.requires_goal)) fail('Marca al menos un premio extra, que se desbloquee al alcanzar la meta');
-  if (!community.collab_amount_cents) fail('Activa antes las colaboraciones en los ajustes de la comunidad');
-  if (!await connect.canReceivePayments(userId)) {
-    throw new entitlements.EntitlementError(
-      'Conecta antes tu cuenta de Stripe (en Saldo) para poder recibir aportaciones.', { code: 'connect_required' });
-  }
-  return goal;
-}
-
-// ── POST /api/community/communities/:id/raffles — crear sorteo ─────────────
-// Solo el CREADOR de la comunidad (no vale con ser admin/moderador promovido).
-router.post('/communities/:id/raffles', requireAuth, uploadRaffleAssets, async (req, res) => {
-  const userId = req.user.id;
-  const communityId = req.params.id;
-  const { title, description, ends_at, tier } = req.body;
-
-  try {
-    if (!title?.trim()) return res.status(400).json({ error: 'El título es obligatorio' });
-    if (!ends_at) return res.status(400).json({ error: 'La fecha de fin es obligatoria' });
-    if (tier && !raffleLib.RAFFLE_TIER_KEYS.includes(tier)) {
-      return res.status(400).json({ error: 'Tipo de sorteo no válido' });
-    }
-    // Sin pagos solo hay un tipo de sorteo, con promoción gratis opcional.
-    const paymentsOn = wallet.paymentsEnabled();
-    const raffleTier = paymentsOn ? raffleLib.normalizeRaffleTier(tier) : 'light';
-    const wantsPromo = paymentsOn || Boolean(req.body.banner_views_contracted);
-
-    const categories = parseCategories(req.body.categories);
-    if (categories.length < 1) return res.status(400).json({ error: 'Elige al menos una categoría para el sorteo' });
-    if (categories.length > MAX_CATEGORIES) {
-      return res.status(400).json({ error: `Puedes elegir hasta ${MAX_CATEGORIES} categorías` });
-    }
-
-    const endsAt = new Date(ends_at);
-    if (Number.isNaN(endsAt.getTime())) return res.status(400).json({ error: 'La fecha de fin no es válida' });
-    if (endsAt <= new Date()) return res.status(400).json({ error: 'La fecha de fin debe ser en el futuro' });
-    if (raffleTier === 'volt' && endsAt > new Date(Date.now() + raffleLib.VOLT_MAX_DURATION_DAYS * 24 * 3600 * 1000)) {
-      return res.status(400).json({ error: `Los sorteos Volt pueden durar como máximo ${raffleLib.VOLT_MAX_DURATION_DAYS} días.` });
-    }
-    if (endsAt > addMonths(new Date(), 6)) {
-      return res.status(400).json({ error: 'El sorteo puede durar como máximo 6 meses' });
-    }
-
-    const organizerName = String(req.body.organizer_name || '').trim();
-    const organizerContact = String(req.body.organizer_contact || '').trim();
-    if (organizerName.length < 3 || organizerName.length > 120) {
-      return res.status(400).json({ error: 'Indica quién organiza el sorteo (nombre o razón social)' });
-    }
-    if (organizerContact.length < 5 || organizerContact.length > 120) {
-      return res.status(400).json({ error: 'Indica un email o teléfono de contacto del organizador' });
-    }
-    if (String(req.body.organizer_accepts) !== 'true') {
-      return res.status(400).json({ error: 'Debes aceptar que eres responsable del sorteo y de entregar los premios' });
-    }
-
-    const prizes = readPrizes(req.body, req.files?.prize_image || []);
-    if (raffleTier !== 'community') prizes.forEach(p => { p.requires_goal = false; });
-    if (prizes.every(p => p.requires_goal)) {
-      return res.status(400).json({ error: 'Al menos un premio debe sortearse aunque no se alcance la meta' });
-    }
-
-    const { data: community } = await supabase
-      .from('communities')
-      .select('id, creator_id, name, categories, collab_amount_cents')
-      .eq('id', communityId)
-      .maybeSingle();
-    if (!community) return res.status(404).json({ error: 'Comunidad no encontrada' });
-    if (community.creator_id !== userId) {
-      return res.status(403).json({ error: 'Solo el creador de la comunidad puede crear un sorteo' });
-    }
-
-    await assertNoDisputedPrizes(userId);
-    if (raffleTier === 'community') {
-      await entitlements.assertEnterprise(userId, 'community_raffle', 'Los sorteos Community están incluidos en Enterprise.');
-    }
-    await entitlements.assertCanCreateActivity(userId, communityId);
-    if (raffleTier === 'volt') {
-      const subscribers = await raffleLib.countVoltSubscribers(communityId);
-      if (subscribers < raffleLib.VOLT_MIN_SUBSCRIBERS) {
-        return res.status(400).json({
-          code: 'volt_subscribers_required',
-          error: `Para crear un sorteo Volt, tu comunidad necesita al menos ${raffleLib.VOLT_MIN_SUBSCRIBERS} miembros con suscripción Volt (ahora hay ${subscribers}).`,
-        });
-      }
-    }
-    const goalCents = raffleTier === 'community'
-      ? await readCommunityGoal({ body: req.body, prizes, community, userId }) : null;
-    if (!goalCents) prizes.forEach(p => { p.requires_goal = false; });
-
-    const raffleCategories = raffleLib.effectiveCategories(categories, community.categories);
-    const light = raffleTier === 'light' && wantsPromo
-      ? await planLightCampaign({ body: req.body, communityId, userId, categories: raffleCategories }) : null;
-    const feeCents = raffleTier === 'community' ? COMMUNITY_RAFFLE_FEE_CENTS : 0;
-    if (light || feeCents) {
-      await freePromo.assertCanLaunch({ userId, amountCents: (light?.amountCents || 0) + feeCents });
-    }
-
-    const coverFile = req.files?.image?.[0] || null;
-    const imageUrl = coverFile ? await storeImage({
-      file: coverFile,
-      objectName: `raffle-images/${communityId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      fallbackMaxLength: 6000000,
-    }) : null;
-    const prizeRows = [];
-    for (let i = 0; i < prizes.length; i += 1) {
-      const { imageFile, ...prize } = prizes[i];
-      prizeRows.push({
-        ...prize,
-        position: i + 1,
-        image_url: imageFile ? await storeImage({
-          file: imageFile,
-          objectName: `raffle-prizes/${communityId}/${i}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          fallbackMaxLength: 6000000,
-        }) : null,
-      });
-    }
-
-    const secret = createDrawSecret();
-    const fields = {
-      community_id: communityId,
-      creator_id: userId,
-      title: title.trim(),
-      description: description?.trim() || null,
-      image_url: imageUrl,
-      ends_at: endsAt.toISOString(),
-      tier: raffleTier,
-      categories,
-      banner_views_contracted: light?.views ?? null,
-      banner_interested_only: light?.interestedOnly ?? false,
-      promo_ended_at: wantsPromo ? null : new Date().toISOString(),
-      requires_entry: true,
-      goal_cents: goalCents,
-      organizer_name: organizerName,
-      organizer_contact: organizerContact,
-      draw_commit: secret.commit,
-    };
-    const { data: raffle, error } = await supabase
-      .from('community_raffles')
-      .insert({ ...fields, rules_text: buildRaffleRules({ raffle: fields, prizes: prizeRows, communityName: community.name }) })
-      .select(RAFFLE_COLUMNS)
-      .single();
-    if (error) throw error;
-
-    try {
-      const { error: secretError } = await supabase
-        .from('raffle_draw_secrets').insert({ raffle_id: raffle.id, seed: secret.seed });
-      if (secretError) throw secretError;
-      const { error: prizesError } = await supabase
-        .from('community_raffle_prizes').insert(prizeRows.map(p => ({ ...p, raffle_id: raffle.id })));
-      if (prizesError) throw prizesError;
-      // El cobro, lo último: si falla algo antes no hay nada que devolver.
-      if (light) await freePromo.reserve({ userId, targetId: raffle.id, hold: light.hold });
-      if (feeCents) {
-        await wallet.chargeFee({ userId, amountCents: feeCents, description: `Sorteo Community: ${raffle.title}` });
-      }
-    } catch (createError) {
-      await supabase.from('community_raffles').delete().eq('id', raffle.id);
-      throw createError;
-    }
-
-    raffleLib.announceRaffle({ raffle, communityName: community.name, categories: raffleCategories })
-      .catch(err => console.warn('[community] aviso de sorteo:', err.message));
-
-    const [serialized] = await serializeRaffles([raffle], userId);
-    res.status(201).json({ raffle: serialized });
-  } catch (err) {
-    if (handleExpectedError(res, err)) return;
-    console.error('[community] POST /communities/:id/raffles', err);
-    res.status(500).json({ error: communityErrorMessage(err, 'Error al crear el sorteo') });
-  }
-});
-
-// ── Participar ─────────────────────────────────────────────────────────────
-
-async function loadOpenRaffle(req, res) {
-  const { data: raffle, error } = await supabase
-    .from('community_raffles')
-    .select('id, community_id, creator_id, tier, ends_at, drawn_at, requires_entry')
-    .eq('id', req.params.raffleId).maybeSingle();
-  if (error) throw error;
-  if (!raffle) {
-    res.status(404).json({ error: 'Sorteo no encontrado' });
-    return null;
-  }
-  if (raffle.drawn_at || new Date(raffle.ends_at) <= new Date()) {
-    res.status(400).json({ error: 'Este sorteo ya ha terminado' });
-    return null;
-  }
-  return raffle;
-}
-
-// POST /api/community/raffles/:raffleId/entry — participar (gratis).
-router.post('/raffles/:raffleId/entry', requireAuth, async (req, res) => {
-  const userId = req.user.id;
-  try {
-    const raffle = await loadOpenRaffle(req, res);
-    if (!raffle) return;
-    if (!raffle.requires_entry) return res.json({ entered: true });
-    if (req.body?.accept_rules !== true) {
-      return res.status(400).json({ error: 'Debes aceptar las bases y confirmar que eres mayor de 18 años' });
-    }
-
-    const [{ data: membership }, { data: user }] = await Promise.all([
-      supabase.from('community_members').select('role')
-        .eq('community_id', raffle.community_id).eq('user_id', userId).maybeSingle(),
-      supabase.from('users').select('created_at').eq('id', userId).maybeSingle(),
-    ]);
-    if (!membership) return res.status(403).json({ error: 'Únete a la comunidad para participar' });
-    if (membership.role === 'admin' || raffle.creator_id === userId) {
-      return res.status(403).json({ error: 'El organizador y los administradores no pueden participar' });
-    }
-    const ageMs = Date.now() - new Date(user?.created_at || Date.now()).getTime();
-    if (ageMs < raffleLib.MIN_ACCOUNT_AGE_HOURS * 3600 * 1000) {
-      return res.status(403).json({ error: `Tu cuenta debe tener al menos ${raffleLib.MIN_ACCOUNT_AGE_HOURS} horas para participar` });
-    }
-
-    const { error } = await supabase.from('raffle_entries').upsert(
-      { raffle_id: raffle.id, user_id: userId },
-      { onConflict: 'raffle_id,user_id', ignoreDuplicates: true });
-    if (error) throw error;
-    res.json({ entered: true });
-  } catch (err) {
-    console.error('[community] POST /raffles/:raffleId/entry', err);
-    res.status(500).json({ error: 'Error al participar en el sorteo' });
-  }
-});
-
-// DELETE /api/community/raffles/:raffleId/entry — dejar de participar.
-router.delete('/raffles/:raffleId/entry', requireAuth, async (req, res) => {
-  try {
-    const raffle = await loadOpenRaffle(req, res);
-    if (!raffle) return;
-    const { error } = await supabase.from('raffle_entries').delete()
-      .eq('raffle_id', raffle.id).eq('user_id', req.user.id);
-    if (error) throw error;
-    res.json({ entered: false });
-  } catch (err) {
-    console.error('[community] DELETE /raffles/:raffleId/entry', err);
-    res.status(500).json({ error: 'Error al salir del sorteo' });
-  }
-});
-
-// ── Banner de sorteos ("avioneta") ─────────────────────────────────────────
-// Se llama al entrar en el menú principal. Como mucho una por usuario cada 15
-// minutos y una vez por sorteo. Prioridad: Community, Light, Volt; dentro de
-// cada tipo, primero los de las comunidades del usuario y después, entre los
-// que menos se han enseñado, los que encajan con sus intereses.
-const BANNER_COOLDOWN_MS = 15 * 60 * 1000;
-
-router.get('/raffle-banner', requireAuth, async (req, res) => {
-  const userId = req.user.id;
-
-  try {
-    const { data: lastShown, error: lastShownErr } = await supabase
-      .from('raffle_banner_targets')
-      .select('shown_at')
-      .eq('user_id', userId)
-      .not('shown_at', 'is', null)
-      .order('shown_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (lastShownErr) throw lastShownErr;
-    if (lastShown?.shown_at && Date.now() - new Date(lastShown.shown_at).getTime() < BANNER_COOLDOWN_MS) {
-      return res.json({ banner: null });
-    }
-
-    const user = (await audience.loadAudience()).get(userId);
-    if (!user) return res.json({ banner: null });
-
-    const [raffles, seenRows, memberships] = await Promise.all([
-      fetchAll(() => supabase
-        .from('community_raffles')
-        .select('id, community_id, creator_id, title, tier, image_url, categories, banner_views_contracted, banner_interested_only, created_at, community:community_id(id, name, categories)')
-        .is('drawn_at', null)
-        .is('promo_ended_at', null)
-        .gt('ends_at', new Date().toISOString())
-        .order('created_at').order('id')),
-      fetchAll(() => supabase
-        .from('raffle_banner_targets').select('raffle_id')
-        .eq('user_id', userId).not('shown_at', 'is', null).order('raffle_id')),
-      fetchAll(() => supabase
-        .from('community_members').select('community_id').eq('user_id', userId).order('community_id')),
-    ]);
-    const seen = new Set(seenRows.map(r => r.raffle_id));
-    const mine = new Set(memberships.map(m => m.community_id));
-
-    const candidates = raffles.filter(r => !seen.has(r.id)).map(raffle => ({
-      raffle,
-      tier: raffleLib.normalizeRaffleTier(raffle.tier),
-      isMember: mine.has(raffle.community_id),
-      categories: raffleLib.effectiveCategories(raffle.categories, raffle.community?.categories),
-    }));
-
-    let picked = null;
-    for (const tier of ['community', 'light', 'volt']) {
-      const inTier = candidates.filter(c => c.tier === tier);
-      const shownCounts = await raffleLib.getBannerSentCounts(inTier.map(c => c.raffle.id));
-      const rows = inTier.filter(c => raffleLib.canSeeBanner({ ...c, user, shown: shownCounts[c.raffle.id] || 0 }));
-      if (!rows.length) continue;
-
-      picked = rows.find(c => c.isMember);
-      if (!picked) {
-        const ratioById = new Map(rows.map(c => [c.raffle.id,
-          (shownCounts[c.raffle.id] || 0) / (c.raffle.banner_views_contracted || 1)]));
-        picked = pickRaffleFromRatioGroups({
-          sortedIds: rows.map(c => c.raffle.id).sort((a, b) => ratioById.get(a) - ratioById.get(b)),
-          rowsById: new Map(rows.map(c => [c.raffle.id, c])),
-          ratioById,
-          matchesCategory: c => audience.matchesInterests(user, c.categories),
-          isRestricted: () => false, // los no servibles ya se han quitado
-          groupSize: BOOST_GROUP_SIZE,
-        });
-      }
-      if (picked) break;
-    }
-    if (!picked) return res.json({ banner: null });
-
-    const matched = picked.categories.length ? audience.matchesInterests(user, picked.categories) : null;
-    if (!await raffleLib.claimBannerShown(picked.raffle.id, userId, matched)) {
-      return res.json({ banner: null }); // otra petición simultánea lo ha enseñado
-    }
-
-    res.json({
-      banner: {
-        raffle_id: picked.raffle.id,
-        community_id: picked.raffle.community_id,
-        community_name: picked.raffle.community?.name || 'Comunidad',
-        title: picked.raffle.title,
-        tier: picked.tier,
-        image_url: picked.raffle.image_url || null,
-      },
-    });
-  } catch (err) {
-    console.error('[community] GET /raffle-banner', err);
-    res.status(500).json({ error: 'Error al obtener el banner de sorteos' });
-  }
-});
-
 // ══════════════════════════════════════════════════════════════════════════
 // Fase 111 — Atribución de clicks y dashboard de publicidad
 // ══════════════════════════════════════════════════════════════════════════
@@ -4080,63 +3331,9 @@ router.post('/events/:id/ad-click', requireAuth, async (req, res) => {
   }
 });
 
-// ── POST /api/community/raffles/:raffleId/banner-click ─────────────────────
-// Equivalente para sorteos: lo llama RaffleBannerFlyover al tocar la
-// avioneta, y CommunityDetailPage al aterrizar desde el push del sorteo
-// (?src=raffle). Mismas garantías que arriba: solo marca una fila que ya
-// existe en raffle_banner_targets (o sea, alguien a quien le tocó ese
-// banner) y solo la primera vez.
-//
-// Detalle importante: si el click llega desde el PUSH, puede que la avioneta
-// todavía no se le haya mostrado (shown_at NULL) — el push es inmediato y el
-// banner se sirve diferido, la próxima vez que entre al menú principal. En
-// ese caso se marca también shown_at, por dos motivos:
-//
-//   · Honestidad de la métrica: el anuncio SÍ se le mostró (como
-//     notificación). Sin esto, el CTR del dashboard (clicks/mostrados)
-//     podría pasar del 100%, que es un sinsentido.
-//   · Utilidad: consume el banner pendiente, para no cruzarle luego la
-//     avioneta de un sorteo que ya ha visitado.
-//
-// Esto no infla la facturación de un sorteo Light: el push solo se manda a
-// miembros de la comunidad, que en Light no tienen fila.
-router.post('/raffles/:raffleId/banner-click', requireAuth, async (req, res) => {
-  const { raffleId } = req.params;
-  const userId = req.user.id;
-
-  try {
-    const { data: row, error } = await supabase
-      .from('raffle_banner_targets')
-      .select('id, shown_at, clicked_at')
-      .eq('raffle_id', raffleId)
-      .eq('user_id', userId)
-      .maybeSingle();
-    if (error) throw error;
-
-    if (!row || row.clicked_at) return res.json({ registered: false });
-
-    const nowIso = new Date().toISOString();
-    const patch = { clicked_at: nowIso };
-    if (!row.shown_at) patch.shown_at = nowIso;
-
-    const { error: updateErr } = await supabase
-      .from('raffle_banner_targets')
-      .update(patch)
-      .eq('id', row.id)
-      .is('clicked_at', null);
-    if (updateErr) throw updateErr;
-
-    res.json({ registered: true });
-  } catch (err) {
-    console.error('[community] POST /raffles/:raffleId/banner-click', err);
-    res.status(500).json({ error: 'Error al registrar el click' });
-  }
-});
-
 // ══════════════════════════════════════════════════════════════════════════
 // Fase 121 — Tracking de clicks al enlace externo (URL "que cuelga el
-// organizador"). Tres endpoints simétricos, uno por tabla: comunidad,
-// evento y sorteo. A diferencia de banner-click / ad-click más arriba
+// organizador"). Endpoints simétricos, uno por tabla: comunidad y evento. A diferencia de banner-click / ad-click más arriba
 // (que son CTR de personas únicas del anuncio interno), aquí se hace un
 // conteo INGENUO: cada tap suma uno, aunque sea el mismo usuario tres
 // veces. Se está midiendo la tracción bruta del enlace, no el CTR.
@@ -4214,164 +3411,6 @@ router.post('/events/:id/ultra-banner-click', requireAuth, async (req, res) => {
   }
 });
 
-
-// ══════════════════════════════════════════════════════════════════════════
-// Fase 112 — Fin y renovación de la publicidad de un sorteo
-// ══════════════════════════════════════════════════════════════════════════
-
-// Volt es gratis y tiene tope de banners: no hay nada que cerrar ni renovar.
-const RAFFLE_LIFECYCLE_TIERS = new Set(['light', 'community']);
-
-async function loadOwnRaffle(req, res) {
-  const { data: raffle, error } = await supabase
-    .from('community_raffles')
-    .select('id, title, creator_id, community_id, tier, categories, created_at, ends_at, drawn_at, promo_ended_at, member_notice_at, banner_views_contracted, banner_interested_only')
-    .eq('id', req.params.raffleId)
-    .maybeSingle();
-  if (error) throw error;
-  const fail = (status, message) => { res.status(status).json({ error: message }); return null; };
-  if (!raffle) return fail(404, 'Sorteo no encontrado');
-  if (raffle.creator_id !== req.user.id) return fail(403, 'Solo el creador del sorteo puede gestionar su publicidad');
-  if (!RAFFLE_LIFECYCLE_TIERS.has(raffleLib.normalizeRaffleTier(raffle.tier))) {
-    return fail(400, 'Los sorteos Volt no tienen publicidad de pago.');
-  }
-  if (raffle.drawn_at) return fail(400, 'Este sorteo ya está sorteado');
-  if (new Date(raffle.ends_at) <= new Date()) return fail(400, 'Este sorteo ya ha terminado');
-  return raffle;
-}
-
-// Los miembros reciben como mucho un aviso del mismo sorteo cada 72 h.
-function raffleNoticeAvailableAt(raffle) {
-  const last = new Date(raffle.member_notice_at || raffle.created_at).getTime();
-  return new Date(last + eventPromotion.COMMUNITY_NOTICE_COOLDOWN_HOURS * 3600 * 1000);
-}
-
-// Liquida lo enseñado y guarda el resumen del ciclo en el historial.
-async function closeRaffleCampaign(raffle, reason) {
-  const shown = await raffleLib.countRaffleShown(raffle.id);
-  const { count: clicks } = await supabase
-    .from('raffle_banner_targets').select('id', { count: 'exact', head: true })
-    .eq('raffle_id', raffle.id).not('clicked_at', 'is', null);
-  const settled = await wallet.settleCampaign({ kind: 'raffle', targetId: raffle.id, unitsDelivered: shown, reason });
-  const { error } = await supabase.from('ad_campaign_history').insert({
-    community_id: raffle.community_id,
-    kind: 'raffle',
-    target_id: raffle.id,
-    title: raffle.title,
-    plan: raffle.tier,
-    contracted: raffle.banner_views_contracted,
-    delivered: shown,
-    clicks: clicks || 0,
-    charged_cents: settled?.settled ? settled.charged_cents : await wallet.lastChargedCents('raffle', raffle.id),
-    reason,
-  });
-  if (error) console.warn('[community] no se pudo archivar la campaña:', error.message);
-  return settled;
-}
-
-// ── POST /api/community/raffles/:raffleId/end-promotion ────────────────────
-// Deja de enseñar banners y liquida al momento. El sorteo sigue vivo.
-router.post('/raffles/:raffleId/end-promotion', requireAuth, async (req, res) => {
-  try {
-    const raffle = await loadOwnRaffle(req, res);
-    if (!raffle) return;
-    const { data: updated, error } = await supabase
-      .from('community_raffles')
-      .update({ promo_ended_at: new Date().toISOString() })
-      .eq('id', raffle.id)
-      .is('promo_ended_at', null)
-      .select('id, promo_ended_at')
-      .maybeSingle();
-    if (error) throw error;
-    if (!updated) return res.status(400).json({ error: 'La publicidad de este sorteo ya está finalizada' });
-
-    const settled = await closeRaffleCampaign(raffle, 'ended_by_owner');
-    res.json({ raffle: updated, charged_cents: settled?.charged_cents || 0, refunded_cents: settled?.refunded_cents || 0 });
-  } catch (err) {
-    console.error('[community] POST /raffles/:raffleId/end-promotion error:', err);
-    res.status(500).json({ error: 'Error al finalizar la publicidad del sorteo' });
-  }
-});
-
-// ── POST /api/community/raffles/:raffleId/renew-promotion ──────────────────
-// Ciclo nuevo: se archivan las métricas del anterior y quien ya vio el banner
-// puede volver a verlo. Light contrata de nuevo; en Community solo repite el
-// aviso a los miembros, como mucho cada 72 h.
-router.post('/raffles/:raffleId/renew-promotion', requireAuth, async (req, res) => {
-  const userId = req.user.id;
-
-  try {
-    const raffle = await loadOwnRaffle(req, res);
-    if (!raffle) return;
-    const tier = raffleLib.normalizeRaffleTier(raffle.tier);
-    const { data: community, error: commErr } = await supabase
-      .from('communities').select('id, name, categories').eq('id', raffle.community_id).single();
-    if (commErr || !community) return res.status(404).json({ error: 'Comunidad no encontrada' });
-    const categories = raffleLib.effectiveCategories(raffle.categories, community.categories);
-
-    const noticeAt = raffleNoticeAvailableAt(raffle);
-    const canNotify = noticeAt <= new Date();
-    if (tier === 'community' && !canNotify) {
-      return res.status(400).json({
-        code: 'notice_cooldown',
-        available_at: noticeAt.toISOString(),
-        error: `Solo puedes volver a avisar a la comunidad cada ${eventPromotion.COMMUNITY_NOTICE_COOLDOWN_HOURS} horas.`,
-      });
-    }
-
-    // Todo se valida ANTES de liquidar o borrar nada.
-    let light = null;
-    if (tier === 'light') {
-      light = await planLightCampaign({
-        body: req.body || {}, communityId: raffle.community_id, userId, categories, targetId: raffle.id,
-      });
-      const openHold = wallet.paymentsEnabled() ? await wallet.getOpenHold('raffle', raffle.id) : null;
-      const shown = openHold ? await raffleLib.countRaffleShown(raffle.id) : 0;
-      await freePromo.assertCanLaunch({
-        userId,
-        amountCents: light.amountCents,
-        targetId: raffle.id,
-        creditCents: wallet.previewRefundCents(openHold, shown),
-      });
-    }
-
-    // Mientras dura el cambio la promo queda cerrada: nunca activa sin reserva.
-    if (!raffle.promo_ended_at) {
-      const { error: closeErr } = await supabase
-        .from('community_raffles').update({ promo_ended_at: new Date().toISOString() }).eq('id', raffle.id);
-      if (closeErr) throw closeErr;
-      await closeRaffleCampaign(raffle, 'renewed');
-    }
-    const { error: delErr } = await supabase
-      .from('raffle_banner_targets').delete().eq('raffle_id', raffle.id);
-    if (delErr) throw delErr;
-    if (light) await freePromo.reserve({ userId, targetId: raffle.id, hold: light.hold });
-
-    const { data: updated, error: updateErr } = await supabase
-      .from('community_raffles')
-      .update({
-        promo_ended_at: null,
-        banner_views_contracted: light?.views ?? null,
-        banner_interested_only: light?.interestedOnly ?? false,
-        ...(canNotify ? { member_notice_at: new Date().toISOString() } : {}),
-      })
-      .eq('id', raffle.id)
-      .select('id, promo_ended_at, banner_views_contracted, banner_interested_only')
-      .single();
-    if (updateErr) throw updateErr;
-
-    if (canNotify) {
-      raffleLib.announceRaffle({ raffle, communityName: community.name, categories })
-        .catch(err => console.warn('[community] aviso de renovación:', err.message));
-    }
-    res.json({ raffle: updated });
-  } catch (err) {
-    if (handleExpectedError(res, err)) return;
-    console.error('[community] POST /raffles/:raffleId/renew-promotion error:', err);
-    res.status(500).json({ error: 'Error al renovar la publicidad del sorteo' });
-  }
-});
-
 // Traduce el error de una RPC que no existe todavía en Supabase a algo
 // accionable. Sin esto, no haber ejecutado la migración de la fase 111 se
 // manifiesta como un 500 opaco en el dashboard.
@@ -4411,14 +3450,13 @@ function withoutAdvanced(row) {
 }
 
 // ── GET /api/community/communities/:id/dashboard ───────────────────────────
-// Métricas de toda la publicidad de una comunidad — eventos Premium/Ultra y
-// sorteos Light/Volt/Community — en una sola respuesta. Solo para el CREADOR
+// Métricas de toda la publicidad de una comunidad (eventos Premium/Ultra) en
+// una sola respuesta. Solo para el CREADOR
 // de la comunidad: es información de negocio (a cuánta gente llegó, quién
 // picó, qué se va a cobrar), no algo que deba ver un miembro cualquiera.
 //
-// Los conteos pesados se hacen con dos RPC de agregación (fase 111): un
-// sorteo Volt tiene una fila de target por CADA usuario de la app, así que
-// contar en JS no es una opción. Ver supabase_schema_phase111_ad_dashboard.sql.
+// Los conteos pesados se hacen con una RPC de agregación (fase 111): contar
+// los envíos en JS no escala. Ver supabase_schema_phase111_ad_dashboard.sql.
 router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
   const communityId = req.params.id;
   const userId = req.user.id;
@@ -4435,33 +3473,19 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'Solo el creador de la comunidad puede ver el dashboard' });
     }
 
-    const [eventsRes, rafflesRes] = await Promise.all([
-      supabase
-        .from('community_events')
-        .select('id, title, event_date, ends_at, created_at, categories, promotion_plan, notification_count, notification_sent_count, audience_interested_only, audience_radius_km, url, url_click_count, ultra_banner_views, ultra_banner_clicks, cancelled_at')
-        .eq('community_id', communityId)
-        .order('event_date', { ascending: false }),
-      supabase
-        .from('community_raffles')
-        .select('id, community_id, creator_id, title, tier, categories, ends_at, drawn_at, created_at, banner_views_contracted, banner_interested_only, promo_ended_at, member_notice_at, requires_entry, draw_entries, goal_cents')
-        .eq('community_id', communityId)
-        .order('created_at', { ascending: false }),
-    ]);
+    const eventsRes = await supabase
+      .from('community_events')
+      .select('id, title, event_date, ends_at, created_at, categories, promotion_plan, notification_count, notification_sent_count, audience_interested_only, audience_radius_km, url, url_click_count, ultra_banner_views, ultra_banner_clicks, cancelled_at')
+      .eq('community_id', communityId)
+      .order('event_date', { ascending: false });
     if (eventsRes.error) throw eventsRes.error;
-    if (rafflesRes.error) throw rafflesRes.error;
 
     const events = eventsRes.data || [];
-    const raffles = rafflesRes.data || [];
 
-    const [eventStatsRes, raffleStatsRes] = await Promise.all([
-      supabase.rpc('community_event_ad_stats', { p_community_id: communityId }),
-      supabase.rpc('community_raffle_ad_stats', { p_community_id: communityId }),
-    ]);
+    const eventStatsRes = await supabase.rpc('community_event_ad_stats', { p_community_id: communityId });
     if (eventStatsRes.error) throw adStatsError(eventStatsRes.error);
-    if (raffleStatsRes.error) throw adStatsError(raffleStatsRes.error);
 
     const eventStatsById = new Map((eventStatsRes.data || []).map(r => [r.stat_event_id, r]));
-    const raffleStatsById = new Map((raffleStatsRes.data || []).map(r => [r.stat_raffle_id, r]));
 
     // Engagement "orgánico" del evento (apuntados y likes). Son tablas
     // pequeñas comparadas con las de envíos, así que se cuentan en JS con
@@ -4469,15 +3493,13 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
     const eventIds = events.map(e => e.id);
     const attendeesByEvent = new Map();
     const likesByEvent = new Map();
-    const [attendees, likes, participation, raised, plan, freeUnits] = await Promise.all([
+    const [attendees, likes, plan, freeUnits] = await Promise.all([
       selectInChunks(eventIds, ids => supabase
         .from('community_event_attendees').select('event_id, user_id').in('event_id', ids)
         .order('event_id').order('user_id')),
       selectInChunks(eventIds, ids => supabase
         .from('community_event_likes').select('event_id, user_id').in('event_id', ids)
         .order('event_id').order('user_id')),
-      raffleLib.getParticipationInfo(raffles, userId),
-      raffleLib.getRaisedByRaffle(raffles),
       entitlements.getEntitlements(userId),
       wallet.getFreeUnits(userId, 'event'),
     ]);
@@ -4494,19 +3516,13 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
         .from('ad_campaign_history')
         .select('id, kind, target_id, title, plan, contracted, delivered, clicks, banner_views, charged_cents, reason, ended_at')
         .eq('community_id', communityId)
+        .eq('kind', 'event')
         .order('ended_at', { ascending: false })
         .limit(50)
       : { data: [] };
     if (historyErr) console.warn('[community] historial de campañas:', historyErr.message);
 
     const now = Date.now();
-
-    // Si la comunidad no tiene categorías, ningún sorteo suyo se pudo
-    // clasificar por intereses (no hay nada con lo que cruzar): se propaga a
-    // cada fila para que el dashboard explique el hueco en vez de dar por
-    // hecho que son datos viejos. En eventos la categoría es del propio
-    // evento, no de la comunidad, así que ahí se calcula evento a evento.
-    const communityHasCategories = (community.categories || []).filter(Boolean).length > 0;
 
     const eventRows = events.map(e => {
       const s = eventStatsById.get(e.id);
@@ -4582,78 +3598,10 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
       };
     });
 
-    const raffleRows = raffles.map(r => {
-      const tier = raffleLib.normalizeRaffleTier(r.tier);
-      const s = raffleStatsById.get(r.id);
-
-      const targets       = num(s?.targets_total);
-      const shown         = num(s?.shown_total);
-      const interested    = num(s?.shown_interested);
-      const notInterested = num(s?.shown_not_interested);
-      const unknown       = num(s?.shown_unknown_interest);
-      const clicksTotal   = num(s?.clicks_total);
-      const clicksInterested    = num(s?.clicks_interested);
-      const clicksNotInterested = num(s?.clicks_not_interested);
-
-      const contracted = tier === 'light' ? (r.banner_views_contracted ?? null) : null;
-
-      const promoEndedAt = r.promo_ended_at || null;
-      const ended = !!r.drawn_at || new Date(r.ends_at).getTime() <= now;
-      const canManage = RAFFLE_LIFECYCLE_TIERS.has(tier) && !ended;
-
-      // Categorías efectivas del sorteo — propias si tiene (fase 116), si
-      // no las de la comunidad — mismo criterio que usa el reparto y el
-      // tagging de matched_interest. has_categories se calcula sobre ellas
-      // para que el dashboard sepa si el sorteo pudo clasificarse por
-      // intereses (idéntico esquema al de eventos, donde se mira
-      // event.categories fila a fila).
-      const raffleCategories = Array.isArray(r.categories) ? r.categories.filter(Boolean) : [];
-      const hasEffectiveCategories = raffleCategories.length > 0 || communityHasCategories;
-
-      return {
-        id: r.id,
-        title: r.title,
-        tier,
-        tier_label: raffleLib.RAFFLE_TIERS[tier].label,
-        categories: raffleCategories,
-        ends_at: r.ends_at,
-        drawn_at: r.drawn_at,
-        ended,
-        promo_ended_at: promoEndedAt,
-        banner_interested_only: !!r.banner_interested_only,
-        has_categories: hasEffectiveCategories,
-        contracted,
-        // Light: lo contratado que queda por enseñar. Volt y Community: los
-        // miembros a los que aún no se les ha cruzado la avioneta.
-        targets: contracted ?? targets,
-        shown,
-        pending: ended || promoEndedAt ? 0 : Math.max((contracted ?? targets) - shown, 0),
-        progress: contracted ? rate(shown, contracted) : null,
-        interest: { interested, not_interested: notInterested, unknown },
-        clicks: {
-          total: clicksTotal,
-          interested: clicksInterested,
-          not_interested: clicksNotInterested,
-        },
-        ctr: rate(clicksTotal, shown),
-        ctr_interested: rate(clicksInterested, interested),
-        ctr_not_interested: rate(clicksNotInterested, notInterested),
-        last_click_at: s?.last_click_at || null,
-        participants: r.drawn_at && r.draw_entries != null
-          ? r.draw_entries : participation.get(r.id)?.participantCount ?? null,
-        goal_cents: r.goal_cents ?? null,
-        raised_cents: r.goal_cents ? raised.get(r.id) ?? 0 : null,
-        can_end:   canManage && !promoEndedAt,
-        can_renew: canManage && (tier === 'light' || raffleNoticeAvailableAt(r) <= new Date()),
-      };
-    });
-
     const sum = (rows, pick) => rows.reduce((acc, row) => acc + pick(row), 0);
 
     const eventSends  = sum(eventRows, r => r.sends.total);
     const eventClicks = sum(eventRows, r => r.clicks.total);
-    const raffleShown  = sum(raffleRows, r => r.shown);
-    const raffleClicks = sum(raffleRows, r => r.clicks.total);
 
     // Fase 121 — conteo de actividades activas (para pintar el "X/4" en
     // la UI y avisar cuando se llegue al tope) y agregado de clicks a
@@ -4661,7 +3609,7 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
     // aunque el criterio esté parametrizado en JS: la fuente de verdad
     // del cap está en la RPC community_active_activity_count, y así lo
     // que enseña el dashboard es EXACTAMENTE lo que el server evaluaría
-    // al recibir un POST /events o /raffles nuevos — no pueden desviarse.
+    // al recibir un POST /events nuevo — no pueden desviarse.
     const activeActivityCount = await entitlements.getActiveActivityCount(communityId);
 
     res.json({
@@ -4678,14 +3626,9 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
         event_sends: eventSends,
         event_clicks: eventClicks,
         event_ctr: rate(eventClicks, eventSends),
-        raffles_total: raffleRows.length,
-        raffle_targets: sum(raffleRows, r => r.targets),
-        raffle_shown: raffleShown,
-        raffle_clicks: raffleClicks,
-        raffle_ctr: rate(raffleClicks, raffleShown),
-        total_impressions: eventSends + raffleShown,
-        total_clicks: eventClicks + raffleClicks,
-        total_ctr: rate(eventClicks + raffleClicks, eventSends + raffleShown),
+        total_impressions: eventSends,
+        total_clicks: eventClicks,
+        total_ctr: rate(eventClicks, eventSends),
         free_units: freeUnits,
         advanced: plan.isEnterprise,
         // Fase 121 — tope de actividades vivas (para el badge X/4) y
@@ -4702,7 +3645,6 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
         community_url_clicks: Number(community.url_click_count || 0),
       },
       events: plan.isEnterprise ? eventRows : eventRows.map(withoutAdvanced),
-      raffles: plan.isEnterprise ? raffleRows : raffleRows.map(withoutAdvanced),
       history: history || [],
     });
   } catch (err) {
@@ -4714,13 +3656,12 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
 // ══════════════════════════════════════════════════════════════════════════
 // Fase 126 — series temporales de métricas de publicidad
 //
-// Devuelve buckets [{ts, value}] de una métrica concreta de un evento,
-// sorteo o comunidad, agrupados por un intervalo configurable. Se usa
-// desde el gráfico temporal en el detalle del evento/sorteo del
-// dashboard (CommunityDashboardEventPage / CommunityDashboardRafflePage).
+// Devuelve buckets [{ts, value}] de una métrica concreta de un evento o
+// de la comunidad, agrupados por un intervalo configurable. Se usa desde
+// el gráfico temporal del dashboard (CommunityDashboardEventPage).
 //
 // Query params:
-//   entity_type: 'event' | 'raffle' | 'community'
+//   entity_type: 'event' | 'community'
 //   entity_id:   UUID
 //   metric:      depende de entity_type — ver METRIC_SOURCES abajo
 //   interval:    '5m' | '15m' | '1h' | '6h' | '1d' | '1w'  (default '1h')
@@ -4791,39 +3732,21 @@ const METRIC_SOURCES = {
       filter: (q, id) => q.eq('kind', 'event_url_click').eq('target_id', id),
     },
   },
-  // Sorteos ────────────────────────────────────────────────────────────
-  raffle: {
-    // Asignaciones de banner (a cuántas personas se les asignó).
-    targets: {
-      table: 'raffle_banner_targets', ts_col: 'created_at',
-      filter: (q, id) => q.eq('raffle_id', id),
-    },
-    // Banners realmente mostrados.
-    shown: {
-      table: 'raffle_banner_targets', ts_col: 'shown_at',
-      filter: (q, id) => q.eq('raffle_id', id), ts_not_null: true,
-    },
-    // Clicks al banner del sorteo.
-    clicks: {
-      table: 'raffle_banner_targets', ts_col: 'clicked_at',
-      filter: (q, id) => q.eq('raffle_id', id), ts_not_null: true,
-    },
-  },
   // Comunidad ──────────────────────────────────────────────────────────
   // Métricas agregadas de TODA la comunidad. A diferencia de las de
-  // event/raffle (que filtran por un entity_id concreto), aquí no hay
+  // event (que filtran por un entity_id concreto), aquí no hay
   // "entidad" que filtrar directamente en la tabla origen. Cada source
   // agregado declara un `resolveIds(supabase, communityId)` que hace un
-  // fetch previo de los ids de eventos o sorteos de la comunidad, y el
+  // fetch previo de los ids de eventos de la comunidad, y el
   // filter recibe ESE array en vez del entity_id. El endpoint aplica
-  // .in(col, ids) sobre la tabla origen. Si no hay eventos/sorteos aún,
+  // .in(col, ids) sobre la tabla origen. Si no hay eventos aún,
   // el fetch devuelve [] y el endpoint corta antes con buckets vacíos
   // (nada que graficar).
   //
   // Todas estas métricas viven en las tablas ya existentes con
-  // timestamps propios (event_promo_notifications, raffle_banner_targets)
+  // timestamps propios (event_promo_notifications)
   // así que la reconstrucción histórica arranca desde la primera
-  // notificación / primer banner, sin depender de la fase 126.
+  // notificación, sin depender de la fase 126.
   community: {
     // 🔗 Clicks al enlace de la comunidad — ya existía.
     url_clicks: {
@@ -4849,28 +3772,6 @@ const METRIC_SOURCES = {
         return (data || []).map(e => e.id);
       },
       filter: (q, ids) => q.in('event_id', ids),
-      ts_not_null: true,
-    },
-    // 📢 Banners de sorteo mostrados, agregado de todos los sorteos.
-    raffle_shown: {
-      table: 'raffle_banner_targets', ts_col: 'shown_at',
-      resolveIds: async (sup, communityId) => {
-        const { data, error } = await sup.from('community_raffles').select('id').eq('community_id', communityId);
-        if (error) throw error;
-        return (data || []).map(r => r.id);
-      },
-      filter: (q, ids) => q.in('raffle_id', ids),
-      ts_not_null: true,
-    },
-    // 👆 Clicks a banner de sorteo, agregado de todos los sorteos.
-    raffle_clicks: {
-      table: 'raffle_banner_targets', ts_col: 'clicked_at',
-      resolveIds: async (sup, communityId) => {
-        const { data, error } = await sup.from('community_raffles').select('id').eq('community_id', communityId);
-        if (error) throw error;
-        return (data || []).map(r => r.id);
-      },
-      filter: (q, ids) => q.in('raffle_id', ids),
       ts_not_null: true,
     },
   },
@@ -4911,7 +3812,7 @@ router.get('/communities/:id/dashboard/timeseries', requireAuth, async (req, res
     if (!entity_id) return res.status(400).json({ error: 'entity_id obligatorio' });
 
     // Resolver el rango [from, to]. `from` por defecto = created_at de
-    // la entidad (para eventos y sorteos) o de la comunidad (para
+    // la entidad (para eventos) o de la comunidad (para
     // métricas de comunidad). `to` por defecto = now.
     let defaultFrom = community.created_at;
     if (entity_type === 'event') {
@@ -4924,16 +3825,6 @@ router.get('/communities/:id/dashboard/timeseries', requireAuth, async (req, res
         return res.status(404).json({ error: 'Evento no encontrado en esta comunidad' });
       }
       defaultFrom = ev.created_at;
-    } else if (entity_type === 'raffle') {
-      const { data: rf } = await supabase
-        .from('community_raffles')
-        .select('id, community_id, created_at')
-        .eq('id', entity_id)
-        .maybeSingle();
-      if (!rf || rf.community_id !== communityId) {
-        return res.status(404).json({ error: 'Sorteo no encontrado en esta comunidad' });
-      }
-      defaultFrom = rf.created_at;
     } else if (entity_type === 'community' && entity_id !== communityId) {
       // Consistencia: si es una métrica de comunidad, entity_id tiene
       // que coincidir con el communityId de la URL (para no permitir
@@ -4943,9 +3834,9 @@ router.get('/communities/:id/dashboard/timeseries', requireAuth, async (req, res
     }
 
     // Fase 128 — métricas agregadas de comunidad: se resuelven primero
-    // los ids de las entidades hijas (eventos/sorteos de la comunidad)
+    // los ids de las entidades hijas (eventos de la comunidad)
     // y el filter opera con .in(col, ids). Si la comunidad aún no
-    // tiene eventos/sorteos, cortocircuitamos con buckets vacíos — no
+    // tiene eventos, cortocircuitamos con buckets vacíos — no
     // hay nada que graficar y evitamos un .in() con array vacío que en
     // PostgREST devolvería error.
     let filterArg = entity_id;
@@ -5005,186 +3896,6 @@ router.get('/communities/:id/dashboard/timeseries', requireAuth, async (req, res
     console.error('[community] GET /communities/:id/dashboard/timeseries', err);
     res.status(500).json({ error: err.message || 'Error al obtener las series temporales' });
   }
-});
-
-// ── POST /api/community/communities/:id/raffles/:raffleId/draw — sortear ───
-// Solo el creador, y solo una vez pasada la fecha de fin (el cron lo hace
-// igualmente al minuto).
-router.post('/communities/:id/raffles/:raffleId/draw', requireAuth, async (req, res) => {
-  const userId = req.user.id;
-  const { id: communityId, raffleId } = req.params;
-
-  try {
-    const { data: raffle, error: fetchErr } = await supabase
-      .from('community_raffles')
-      .select('id, creator_id, ends_at, drawn_at')
-      .eq('id', raffleId)
-      .eq('community_id', communityId)
-      .maybeSingle();
-    if (fetchErr) throw fetchErr;
-    if (!raffle) return res.status(404).json({ error: 'Sorteo no encontrado' });
-    if (raffle.creator_id !== userId) {
-      return res.status(403).json({ error: 'Solo el creador de la comunidad puede sortear' });
-    }
-    if (new Date(raffle.ends_at) > new Date()) {
-      return res.status(400).json({ error: 'El sorteo todavía no ha terminado' });
-    }
-
-    // null = ya estaba sorteado (o lo acaba de hacer el cron): se devuelve
-    // el resultado igualmente.
-    const result = await drawRaffle(raffleId);
-    if (result) {
-      notifyRaffleDrawn({
-        raffleId,
-        communityId,
-        title: result.raffle.title,
-        creatorId: result.raffle.creator_id,
-        eligibleIds: result.participantIds,
-      }).catch(err => console.warn('[community] notifyRaffleDrawn:', err.message));
-    }
-
-    const { data: updated, error: refreshErr } = await supabase
-      .from('community_raffles').select(RAFFLE_COLUMNS).eq('id', raffleId).single();
-    if (refreshErr) throw refreshErr;
-    const [serialized] = await serializeRaffles([updated], userId);
-    res.json({ raffle: serialized });
-  } catch (err) {
-    console.error('[community] POST /communities/:id/raffles/:raffleId/draw', err);
-    res.status(500).json({ error: 'Error al realizar el sorteo' });
-  }
-});
-
-// ── GET /api/community/raffles/:raffleId/verification ──────────────────────
-// Todo lo necesario para repetir el cálculo del sorteo (claves anónimas).
-router.get('/raffles/:raffleId/verification', requireAuth, async (req, res) => {
-  try {
-    const { data: raffle, error } = await supabase
-      .from('community_raffles')
-      .select('id, drawn_at, draw_commit, draw_seed, draw_entries')
-      .eq('id', req.params.raffleId).maybeSingle();
-    if (error) throw error;
-    if (!raffle?.drawn_at) return res.status(404).json({ error: 'El sorteo todavía no se ha celebrado' });
-    res.json({
-      raffle_id: raffle.id,
-      commit: raffle.draw_commit,
-      seed: raffle.draw_seed,
-      entries: await getVerification(raffle.id),
-      my_key: entryKey(raffle.id, req.user.id),
-    });
-  } catch (err) {
-    console.error('[community] GET /raffles/:raffleId/verification', err);
-    res.status(500).json({ error: 'Error al obtener la verificación' });
-  }
-});
-
-// ── Entrega de premios ─────────────────────────────────────────────────────
-// pending → claimed (el ganador acepta) → delivered (el organizador lo marca)
-// → received (el ganador confirma). Si no llega: disputed, que impide al
-// organizador abrir más sorteos hasta que el ganador confirme o un
-// administrador de la app lo resuelva.
-const DISPUTE_DAYS = 30;
-
-async function loadPrize(req, res) {
-  const { data: prize, error } = await supabase
-    .from('community_raffle_prizes')
-    .select('id, raffle_id, position, title, winner_id, claim_status, claim_deadline, claimed_at, delivered_at, previous_winners, raffle:raffle_id(id, title, creator_id, community_id, drawn_at)')
-    .eq('id', req.params.prizeId).maybeSingle();
-  if (error) throw error;
-  if (!prize?.raffle?.drawn_at || !prize.winner_id) {
-    res.status(404).json({ error: 'Premio no encontrado' });
-    return null;
-  }
-  return prize;
-}
-
-// Cambia el estado solo si sigue siendo uno de los esperados.
-async function movePrize(res, prize, from, patch) {
-  const { data, error } = await supabase
-    .from('community_raffle_prizes').update(patch)
-    .eq('id', prize.id).in('claim_status', from)
-    .select('id, claim_status, claim_deadline, claimed_at, delivered_at, received_at').maybeSingle();
-  if (error) throw error;
-  if (!data) res.status(400).json({ error: 'El estado del premio ha cambiado. Actualiza la página.' });
-  return data;
-}
-
-function notifyPrize(userId, prize, title, body) {
-  notifyUsers(supabase, [userId], null, {
-    title,
-    body,
-    url: `/community/${prize.raffle.community_id}#raffle-${prize.raffle_id}`,
-    tag: `raffle-prize-${prize.id}`,
-  }).catch(err => console.warn('[community] aviso de premio:', err.message));
-}
-
-function prizeRoute(path, handler) {
-  router.post(`/raffles/prizes/:prizeId/${path}`, requireAuth, async (req, res) => {
-    try {
-      const prize = await loadPrize(req, res);
-      if (!prize) return;
-      const result = await handler({
-        req, res, prize,
-        isWinner: prize.winner_id === req.user.id,
-        isOrganizer: prize.raffle.creator_id === req.user.id,
-      });
-      if (result) res.json({ prize: result });
-    } catch (err) {
-      console.error(`[community] POST /raffles/prizes/:prizeId/${path}`, err);
-      res.status(500).json({ error: 'Error al actualizar el premio' });
-    }
-  });
-}
-
-const forbidden = (res, message) => { res.status(403).json({ error: message }); return null; };
-const badRequest = (res, message) => { res.status(400).json({ error: message }); return null; };
-
-prizeRoute('claim', async ({ res, prize, isWinner }) => {
-  if (!isWinner) return forbidden(res, 'Solo quien ha ganado puede aceptar el premio');
-  if (prize.claim_deadline && new Date(prize.claim_deadline) < new Date()) {
-    return badRequest(res, 'El plazo para aceptar el premio ha terminado');
-  }
-  const updated = await movePrize(res, prize, ['pending'], { claim_status: 'claimed', claimed_at: new Date().toISOString() });
-  if (updated) notifyPrize(prize.raffle.creator_id, prize, '🎁 Premio aceptado', `Ya puedes entregar "${prize.title}" (${prize.raffle.title}).`);
-  return updated;
-});
-
-prizeRoute('delivered', async ({ res, prize, isOrganizer }) => {
-  if (!isOrganizer) return forbidden(res, 'Solo el organizador puede marcar la entrega');
-  const updated = await movePrize(res, prize, ['claimed'], { claim_status: 'delivered', delivered_at: new Date().toISOString() });
-  if (updated) notifyPrize(prize.winner_id, prize, '📦 Premio enviado', `El organizador ha marcado "${prize.title}" como entregado. Confírmalo cuando lo tengas.`);
-  return updated;
-});
-
-prizeRoute('received', async ({ res, prize, isWinner }) => {
-  if (!isWinner) return forbidden(res, 'Solo quien ha ganado puede confirmar la recepción');
-  return movePrize(res, prize, ['claimed', 'delivered', 'disputed'], { claim_status: 'received', received_at: new Date().toISOString() });
-});
-
-prizeRoute('dispute', async ({ res, prize, isWinner }) => {
-  if (!isWinner) return forbidden(res, 'Solo quien ha ganado puede reclamar');
-  if (prize.delivered_at && Date.now() - new Date(prize.delivered_at).getTime() > DISPUTE_DAYS * 24 * 3600 * 1000) {
-    return badRequest(res, `Solo se puede reclamar en los ${DISPUTE_DAYS} días siguientes a la entrega`);
-  }
-  const updated = await movePrize(res, prize, ['claimed', 'delivered'], { claim_status: 'disputed' });
-  if (updated) notifyPrize(prize.raffle.creator_id, prize, '⚠️ Premio reclamado', `Quien ha ganado "${prize.title}" dice que no lo ha recibido. Hasta resolverlo no podrás crear más sorteos.`);
-  return updated;
-});
-
-prizeRoute('redraw', async ({ res, prize, isOrganizer }) => {
-  if (!isOrganizer) return forbidden(res, 'Solo el organizador puede volver a sortear el premio');
-  if (prize.claim_status !== 'pending' || !prize.claim_deadline || new Date(prize.claim_deadline) > new Date()) {
-    return badRequest(res, 'Solo se puede volver a sortear un premio cuyo plazo para aceptarlo ha terminado');
-  }
-  const result = await redrawPrize(prize);
-  if (!result) return badRequest(res, 'El estado del premio ha cambiado. Actualiza la página.');
-  if (result.winnerId) notifyPrize(result.winnerId, prize, '🎉 ¡Has ganado el sorteo!', `Has ganado "${prize.title}" en ${prize.raffle.title}. Acéptalo antes de 14 días.`);
-  return { id: prize.id, has_winner: Boolean(result.winnerId) };
-});
-
-prizeRoute('resolve', async ({ req, res, prize }) => {
-  const { data: me } = await supabase.from('users').select('is_admin').eq('id', req.user.id).maybeSingle();
-  if (!me?.is_admin) return forbidden(res, 'No tienes permiso');
-  return movePrize(res, prize, ['disputed'], { claim_status: 'received' });
 });
 
 module.exports = router;

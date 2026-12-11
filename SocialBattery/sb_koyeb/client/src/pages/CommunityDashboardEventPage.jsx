@@ -22,7 +22,7 @@ import { useTranslation } from '../i18n';
 //     stats, join con community_event_attendees/likes, cálculo de
 //     can_end/can_renew...).
 //   · La respuesta del dashboard entero pesa poco: es JSON crudo con
-//     N eventos + M sorteos. Un fetch más al mes por parte del
+//     N eventos. Un fetch más al mes por parte del
 //     creador de la comunidad no es problema, y hace la subpágina
 //     resiliente a refrescos (F5 o link directo funciona sin state).
 // Si el evento pedido no está en la respuesta, se enseña un mensaje
@@ -106,7 +106,7 @@ export default function CommunityDashboardEventPage() {
     try {
       const result = await api.post(path, {});
       showToast(result.charged_cents || result.refunded_cents
-        ? t('raffle.promoSettled', { charged: formatEurFromCents(result.charged_cents), refunded: formatEurFromCents(result.refunded_cents) })
+        ? t('common.promoSettled', { charged: formatEurFromCents(result.charged_cents), refunded: formatEurFromCents(result.refunded_cents) })
         : t('dashboardDetail.endedToast'), 'success');
       setEnding(null);
       await load();
@@ -218,7 +218,6 @@ export default function CommunityDashboardEventPage() {
 
       <ConfirmEndModal
         open={!!ending}
-        kind={ending?.kind}
         title={ending?.row?.title || ''}
         busy={endingBusy}
         onCancel={() => !endingBusy && setEnding(null)}

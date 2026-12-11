@@ -57,11 +57,10 @@ ES:
 > 📍 Apuntarte a quedadas ("pools") organizadas por otros usuarios cerca de ti
 > 📅 Descubrir eventos y recibir recordatorios antes de que empiecen
 > 👥 Unirte a comunidades con tus mismos intereses
-> 🎁 Participar en sorteos organizados por tu comunidad
 > 🏅 Ganar insignias y personalizar tu propia mascota
 >
 > **Para organizadores**
-> Crea tu comunidad, publica eventos y sorteos, y promociónalos gratis entre usuarios
+> Crea tu comunidad, publica eventos y promociónalos gratis entre usuarios
 > interesados de tu zona. Desde el panel de control ves el alcance y los clics de cada
 > campaña.
 >
@@ -81,11 +80,10 @@ EN:
 > 📍 Join hangouts ("pools") organized by people near you
 > 📅 Discover events and get reminders before they start
 > 👥 Join communities that share your interests
-> 🎁 Take part in giveaways run by your community
 > 🏅 Earn badges and customize your own mascot
 >
 > **For organizers**
-> Create your community, publish events and giveaways, and promote them for free to
+> Create your community, publish events and promote them for free to
 > interested users nearby. The dashboard shows each campaign's reach and clicks.
 >
 > **Privacy first**
@@ -106,7 +104,7 @@ contraseña (no la tuya personal) y explica:
 ### Anuncios
 
 **No** contiene anuncios de terceros (SDK publicitarios). Las promociones de eventos
-y sorteos son contenido propio de la app, no una red publicitaria.
+son contenido propio de la app, no una red publicitaria.
 
 ### Clasificación de contenido (cuestionario IARC)
 
@@ -117,7 +115,7 @@ y sorteos son contenido propio de la app, no una red publicitaria.
 - **Compras digitales:** no. La app no vende nada: los Volts se ganan usándola.
 - **Violencia, sexo, drogas, lenguaje soez:** no (más allá de lo que escriban los
   usuarios, que se puede denunciar).
-- **Apuestas o simulación de apuestas:** no. Ver la nota sobre los sorteos más abajo.
+- **Apuestas, sorteos o simulación de apuestas:** no.
 
 ### Público objetivo
 
@@ -153,22 +151,6 @@ desconocidos y ubicación. Marca que **no** está dirigida a niños.
 - **Noticias:** no.
 - **Permisos sensibles:** notificaciones y ubicación (aproximada y precisa, solo con la
   app en uso). La app no pide ubicación en segundo plano.
-
----
-
-## ⚠️ Antes de enviar a revisión: sorteos
-
-Participar es **gratis en todos los sorteos**: cada persona acepta unas bases (+18) y pulsa
-"Participar". Las bases indican quién organiza y que Google no patrocina el sorteo.
-
-En el lanzamiento gratuito solo hay un tipo de sorteo: todo el mundo participa con las
-mismas opciones y nadie puede pagar para tener más. Los sorteos Volt y Community (los que
-dependen de suscripciones y aportaciones) están ocultos y no se pueden crear.
-
-- Los premios los pone y los entrega quien organiza, así que conviene que alguien con
-  conocimientos legales revise las bases y los Términos.
-- Los puntos delicados (papeletas extra de Volt, aportaciones) vuelven cuando se activen los
-  pagos. Están apuntados al final de `PAGOS_SETUP.md`.
 
 ---
 
