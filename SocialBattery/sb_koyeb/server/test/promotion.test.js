@@ -14,9 +14,7 @@ mock('../lib/fcm', {});
 
 const { getNotificationDayKey, isPromoSendingTime } = require('../lib/notificationDay');
 const { rankEvents, assignUsers } = require('../jobs/eventPromoPacing');
-const { canSeeBanner, effectiveCategories, VOLT_BANNER_CAP } = require('../lib/raffles');
 const { clampContracted } = require('../lib/audience');
-const { buildRaffleRules } = require('../lib/raffleRules');
 const wallet = require('../lib/wallet');
 
 const at = (iso) => new Date(iso);
@@ -89,44 +87,6 @@ test('clampContracted: no se contrata más de lo que existe, con el mínimo de s
   assert.ok(clampContracted(1000, 12) >= 100);
 });
 
-// ─── Banners de sorteo ────────────────────────────────────────────────
-const viewer = (o = {}) => ({ id: 'u', interests: new Set(['Música']), adFree: false, ...o });
-const see = (raffle, o = {}) => canSeeBanner({
-  raffle: { creator_id: 'boss', banner_views_contracted: 100, ...raffle },
-  categories: ['Música'], user: viewer(), isMember: false, shown: 0, ...o,
-});
-
-test('banner Community: solo miembros', () => {
-  assert.equal(see({ tier: 'community' }), false);
-  assert.equal(see({ tier: 'community' }, { isMember: true }), true);
-});
-
-test('banner Light: solo gente de fuera, sin pasarse de lo contratado', () => {
-  assert.equal(see({ tier: 'light' }), true);
-  assert.equal(see({ tier: 'light' }, { isMember: true }), false);
-  assert.equal(see({ tier: 'light' }, { shown: 100 }), false);
-  assert.equal(see({ tier: 'light' }, { user: viewer({ adFree: true }) }), false);
-});
-
-test('banner Light "solo interesados"', () => {
-  assert.equal(see({ tier: 'light', banner_interested_only: true }), true);
-  assert.equal(see({ tier: 'light', banner_interested_only: true }, { user: viewer({ interests: new Set() }) }), false);
-});
-
-test('banner Volt: los miembros siempre; el resto, hasta el tope', () => {
-  assert.equal(see({ tier: 'volt' }, { shown: VOLT_BANNER_CAP }), false);
-  assert.equal(see({ tier: 'volt' }, { shown: VOLT_BANNER_CAP, isMember: true }), true);
-});
-
-test('el creador no ve su propio banner', () => {
-  assert.equal(see({ tier: 'community', creator_id: 'u' }, { isMember: true }), false);
-});
-
-test('effectiveCategories: las del sorteo mandan sobre las de la comunidad', () => {
-  assert.deepEqual(effectiveCategories(['Arte'], ['Música']), ['Arte']);
-  assert.deepEqual(effectiveCategories([], ['Música']), ['Música']);
-});
-
 // ─── Cobro ────────────────────────────────────────────────────────────
 const hold = { amount_cents: 450, unit_price_cents: 2, extra_unit_price_cents: 1, units_contracted: 200, free_units: 50 };
 
@@ -139,19 +99,4 @@ test('previewChargeCents: las primeras 50 entregas son gratis y hay tope', () =>
 test('previewRefundCents: vuelve todo lo no entregado', () => {
   assert.equal(wallet.previewRefundCents(hold, 0), 450);
   assert.equal(wallet.previewRefundCents(null, 10), 0);
-});
-
-// ─── Bases ────────────────────────────────────────────────────────────
-test('las bases dicen quién organiza, que es gratis y qué depende de la meta', () => {
-  const text = buildRaffleRules({
-    raffle: {
-      title: 'Sorteo', tier: 'community', ends_at: days(5), goal_cents: 10000,
-      organizer_name: 'Ana', organizer_contact: 'ana@example.com', draw_commit: 'abc',
-    },
-    prizes: [{ position: 1, title: 'Camiseta', value_cents: 1500 }, { position: 2, title: 'Consola', requires_goal: true }],
-    communityName: 'C',
-  });
-  for (const part of ['Ana', 'ana@example.com', 'mayores de 18', 'gratuita', '100,00 €', 'Consola', 'abc', 'Ni SocialBattery, ni Google']) {
-    assert.ok(text.includes(part), `falta: ${part}`);
-  }
 });

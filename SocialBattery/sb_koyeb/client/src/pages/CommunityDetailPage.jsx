@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import BottomNav from '../components/BottomNav';
 import LocationPicker from '../components/LocationPicker';
 import PhotoSourceMenu from '../components/PhotoSourceMenu';
-import CreateRaffleModal from '../components/CreateRaffleModal';
-import RaffleAvatar from '../components/RaffleAvatar';
-import RaffleCard from '../components/RaffleCard';
+import UserAvatar from '../components/UserAvatar';
 import ReportModal from '../components/ReportModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -15,8 +13,6 @@ import { api } from '../lib/api';
 import { formatEurFromCents } from '../lib/adPricing';
 import { PAYMENTS_ENABLED } from '../lib/features';
 import FreePromoToggle from '../components/FreePromo';
-import { buildRaffleFormData } from '../lib/raffleForm';
-import { shareOrDownloadBlob } from '../lib/instagramStory';
 import { CATEGORIES, OTHER_CATEGORY, getCategoryEmoji } from '../constants/categories';
 import { useTranslation } from '../i18n';
 
@@ -350,7 +346,7 @@ function CreateCommunityEventModal({ onClose, onCreate, communityName, community
   }
 
   async function handleSubmit() {
-    if (!form.title.trim()) { setError(t('communityDetail.errRaffleTitle')); return; }
+    if (!form.title.trim()) { setError(t('communityDetail.errTitleRequired')); return; }
     if (!form.event_date) { setError('La fecha es obligatoria'); return; }
     if (!form.ends_at) { setError('La fecha fin es obligatoria'); return; }
     if (!form.location.trim()) { setError('La ubicacion es obligatoria'); return; }
@@ -781,7 +777,7 @@ function CreateCommunityEventModal({ onClose, onCreate, communityName, community
             disabled={saving || !form.title.trim() || !form.event_date || !form.ends_at || !form.location.trim() || !form.categories.length || (form.categories.includes(OTHER_CATEGORY) && !form.custom_category.trim())}
             className="w-full py-3.5 rounded-xl bg-accent-primary hover:bg-accent-primary/80 text-white font-display font-bold text-sm transition-all disabled:opacity-50 active:scale-[0.98]"
           >
-            {saving ? 'Creando...' : (form.promotion_plan === 'premium' || form.promotion_plan === 'ultra') ? t('raffle.setupAds') : 'Publicar evento'}
+            {saving ? 'Creando...' : (form.promotion_plan === 'premium' || form.promotion_plan === 'ultra') ? t('common.setupAds') : 'Publicar evento'}
           </button>
         </div>
       </div>
@@ -835,7 +831,7 @@ function CommunityPostCard({ post, isCreator, onOpen, onDelete }) {
       className="bg-surface-card border border-surface-border rounded-2xl overflow-hidden cursor-pointer active:scale-[0.99] transition-transform"
     >
       <div className="p-3.5 pb-2 flex items-center gap-2.5">
-        <RaffleAvatar user={post.creator} />
+        <UserAvatar user={post.creator} />
         <div className="flex-1 min-w-0">
           <p className="text-xs font-display font-bold text-surface-text truncate">{post.creator?.username || 'Alguien'}</p>
           <p className="text-[10px] text-surface-muted font-mono">{formatThreadDate(post.created_at)}</p>
@@ -1083,7 +1079,7 @@ function PostCommentsModal({ post, communityId, currentUserId, isCommunityCreato
         <div className="overflow-y-auto flex-1">
           <div className="p-4 border-b border-surface-border/60">
             <div className="flex items-center gap-2.5 mb-2">
-              <RaffleAvatar user={post.creator} />
+              <UserAvatar user={post.creator} />
               <div className="min-w-0">
                 <p className="text-xs font-display font-bold text-surface-text truncate">{post.creator?.username || 'Alguien'}</p>
                 <p className="text-[10px] text-surface-muted font-mono">{formatThreadDate(post.created_at)}</p>
@@ -1106,7 +1102,7 @@ function PostCommentsModal({ post, communityId, currentUserId, isCommunityCreato
             ) : (
               comments.map(c => (
                 <div key={c.id} className="flex items-start gap-2.5">
-                  <RaffleAvatar user={c.user} />
+                  <UserAvatar user={c.user} />
                   <div className="flex-1 min-w-0 bg-surface-bg border border-surface-border rounded-xl px-3 py-2">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[11px] font-display font-bold text-surface-text truncate">{c.user?.username || 'Alguien'}</p>
@@ -1210,7 +1206,7 @@ function CollaborateModal({ communityName, amountCents, alreadyCollaborator, onC
         </div>
 
         <p className="text-xs text-surface-muted leading-relaxed mb-5">
-          {t('raffle.collabExplain')}
+          {t('collab.explain')}
         </p>
 
         <div className="flex gap-2">
@@ -1225,7 +1221,7 @@ function CollaborateModal({ communityName, amountCents, alreadyCollaborator, onC
             disabled={confirming}
             className="flex-1 py-3 rounded-xl bg-accent-primary hover:bg-accent-primary/80 text-white text-sm font-display font-bold transition-all disabled:opacity-50 active:scale-[0.98]"
           >
-            {confirming ? '…' : t('raffle.collabPayBtn', { amount: formatEurFromCents(amountCents) })}
+            {confirming ? '…' : t('collab.payBtn', { amount: formatEurFromCents(amountCents) })}
           </button>
         </div>
       </div>
@@ -1483,7 +1479,7 @@ function EditCommunityModal({ community, onClose, onSave }) {
                   <span className="text-sm text-surface-muted font-mono">€ (mínimo 0,99 €)</span>
                 </div>
                 <p className="text-[11px] text-surface-muted leading-relaxed">
-                  {t('raffle.collabSettingsHint')}
+                  {t('collab.settingsHint')}
                 </p>
               </div>
             )}
@@ -1551,7 +1547,6 @@ function EditCommunityModal({ community, onClose, onSave }) {
 export default function CommunityDetailPage() {
   const { communityId } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { profile } = useAuth();
   const { showToast } = useToast();
@@ -1569,8 +1564,6 @@ export default function CommunityDetailPage() {
   const [pastEvents, setPastEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showCreateEvent, setShowCreateEvent] = useState(false);
-  const [raffles, setRaffles] = useState([]);
-  const [showCreateRaffle, setShowCreateRaffle] = useState(false);
   const [posts, setPosts] = useState([]);
   const [showCreatePost, setShowCreatePost] = useState(false);
   const [openPost, setOpenPost] = useState(null);
@@ -1579,52 +1572,6 @@ export default function CommunityDetailPage() {
   const [collabStats, setCollabStats] = useState(null);
   const [showCollabList, setShowCollabList] = useState(false);
   const [showEditCommunity, setShowEditCommunity] = useState(false);
-
-  const loadRaffles = useCallback(async () => {
-    try {
-      const data = await api.get(`/community/communities/${communityId}/raffles`);
-      setRaffles(data.raffles || []);
-    } catch (e) {
-      // No bloqueamos la carga de la comunidad si fallan los sorteos.
-    }
-  }, [communityId]);
-
-  // Deep-link desde el banner volador (#raffle-<id>): hace scroll hasta la
-  // tarjeta del sorteo en cuestión y la resalta brevemente.
-  useEffect(() => {
-    if (!raffles.length) return;
-    const hash = location.hash;
-    if (!hash?.startsWith('#raffle-')) return;
-    const el = document.getElementById(hash.slice(1));
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    el.classList.add('ring-2', 'ring-amber-400/70');
-    const t = setTimeout(() => el.classList.remove('ring-2', 'ring-amber-400/70'), 2200);
-    return () => clearTimeout(t);
-  }, [raffles, location.hash]);
-
-  // ── Atribución de click de sorteo (fase 111) ───────────────────────────────
-  // El push de "nuevo sorteo" llega a /community/<id>?src=raffle#raffle-<id>.
-  // La avioneta ya registra su propio click al tocarla (ver
-  // RaffleBannerFlyover); esto cubre el otro camino, el de quien llega desde
-  // la notificación. El id del sorteo sale del hash, que es lo que ya usaba
-  // el deep-link de arriba.
-  //
-  // No depende de que los sorteos estén cargados: el click es del usuario,
-  // no de la tarjeta, y el servidor solo lo cuenta si a este usuario le
-  // tocaba ese banner. Se limpia el ?src= al terminar para que un refresco o
-  // un "atrás" no vuelvan a dispararlo (aunque el servidor solo cuenta el
-  // primero, no tiene sentido repetir la petición).
-  useEffect(() => {
-    if (searchParams.get('src') !== 'raffle') return;
-    const raffleId = location.hash?.startsWith('#raffle-') ? location.hash.slice('#raffle-'.length) : null;
-    if (raffleId) {
-      api.post(`/community/raffles/${raffleId}/banner-click`, {}).catch(() => {});
-    }
-    const next = new URLSearchParams(searchParams);
-    next.delete('src');
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams, location.hash]);
 
   const loadPosts = useCallback(async () => {
     try {
@@ -1654,10 +1601,6 @@ export default function CommunityDetailPage() {
   }, [load]);
 
   useEffect(() => {
-    loadRaffles();
-  }, [loadRaffles]);
-
-  useEffect(() => {
     loadPosts();
   }, [loadPosts]);
 
@@ -1684,10 +1627,9 @@ export default function CommunityDetailPage() {
       .then(() => {
         showToast(t('communityDetail.thanksCollab'), 'success');
         load();
-        loadRaffles();
       })
       .catch(e => showToast(e.message || t('communityDetail.errCollab'), 'error'));
-  }, [searchParams, setSearchParams, communityId, load, loadRaffles, showToast, t]);
+  }, [searchParams, setSearchParams, communityId, load, showToast, t]);
 
   async function handleCreateEvent(form) {
     await api.postForm('/community/events', buildEventFormData(form, { community_id: communityId }));
@@ -1699,12 +1641,6 @@ export default function CommunityDetailPage() {
     await api.patchForm(`/community/communities/${communityId}`, formData);
     showToast(t('communityDetail.commUpdated'), 'success');
     await load();
-  }
-
-  async function handleCreateRaffle(form) {
-    await api.postForm(`/community/communities/${communityId}/raffles`, buildRaffleFormData(form));
-    showToast(t('communityDetail.raffleCreated'), 'success');
-    await loadRaffles();
   }
 
   async function handleCreatePost({ content, file }) {
@@ -1724,98 +1660,6 @@ export default function CommunityDetailPage() {
       showToast(t('communityDetail.postDeleted'), 'success');
     } catch (e) {
       showToast(e.message || t('communityDetail.errDeletePost'), 'error');
-    }
-  }
-
-  async function handleDrawRaffle(raffleId) {
-    try {
-      await api.post(`/community/communities/${communityId}/raffles/${raffleId}/draw`, {});
-      showToast(t('communityDetail.winnerDrawn'), 'success');
-      await loadRaffles();
-    } catch (e) {
-      showToast(e.message || t('communityDetail.errDraw'), 'error');
-    }
-  }
-
-  // Light se renueva en la pantalla de publicidad (hay que elegir aforo).
-  // Community no tiene nada que configurar: vuelve a avisar a los miembros.
-  async function handleRenewRafflePromo(raffle) {
-    if (raffle.tier === 'community') {
-      try {
-        await api.post(`/community/raffles/${raffle.id}/renew-promotion`, {});
-        showToast(t('raffle.notifiedAgain'), 'success');
-        await loadRaffles();
-      } catch (e) {
-        showToast(e.message || t('communityDetail.errRenew'), 'error');
-      }
-      return;
-    }
-    navigate(`/community/${communityId}/raffle-publicidad`, {
-      state: {
-        renewRaffle: {
-          id: raffle.id,
-          title: raffle.title,
-          tier: raffle.tier,
-          // Categorías propias del sorteo (fase 116): las usa
-          // RaffleAdAudiencePage para pedir el conteo de "interesados"
-          // contra las categorías del sorteo (con fallback a comunidad si
-          // el sorteo no tiene). serializeRaffle ya las expone.
-          categories: raffle.categories,
-          banner_views_contracted: raffle.banner_views_contracted,
-          banner_interested_only: raffle.banner_interested_only,
-        },
-        communityName: community?.name || '',
-      },
-    });
-  }
-
-  async function handleEndRafflePromo(raffle) {
-    try {
-      const result = await api.post(`/community/raffles/${raffle.id}/end-promotion`, {});
-      showToast(result.charged_cents || result.refunded_cents
-        ? t('raffle.promoSettled', { charged: formatEurFromCents(result.charged_cents), refunded: formatEurFromCents(result.refunded_cents) })
-        : t('communityDetail.adEnded'), 'success');
-      await loadRaffles();
-    } catch (e) {
-      showToast(e.message || t('communityDetail.errEndAd'), 'error');
-    }
-  }
-
-  // Fase 119 — like toggle en sorteos. Optimista sobre `raffles` local
-  // (mismo patrón que CommunityPage.handleLikeRaffle) para que el ♥ no
-  // parpadee. Si el POST falla se recarga la lista y se revierte solo.
-  async function handleLikeRaffle(raffleId) {
-    setRaffles(prev => prev.map(r => {
-      if (r.id !== raffleId) return r;
-      const wasLiked = !!r.liked_by_current_user;
-      return {
-        ...r,
-        liked_by_current_user: !wasLiked,
-        like_count: Math.max(0, (r.like_count || 0) + (wasLiked ? -1 : 1)),
-      };
-    }));
-    try {
-      await api.post(`/community/raffles/${raffleId}/like`, {});
-    } catch (e) {
-      showToast(e.message || t('communityDetail.errToggleLike'), 'error');
-      loadRaffles();
-    }
-  }
-
-  async function handleShareRaffle(raffle) {
-    try {
-      if (raffle.image_url) {
-        const res = await fetch(raffle.image_url);
-        const blob = await res.blob();
-        const result = await shareOrDownloadBlob(blob, 'sorteo-sb.png', `${raffle.title} · SocialBattery`);
-        if (result.method === 'download') showToast(t('communityDetail.imgDownloaded'), 'success');
-      } else if (navigator.share) {
-        await navigator.share({ title: raffle.title, text: `${raffle.title} · SocialBattery` });
-      } else {
-        showToast(t('communityDetail.noPhotoToShare'), 'error');
-      }
-    } catch (e) {
-      if (e.name !== 'AbortError') showToast(t('communityDetail.errShare'), 'error');
     }
   }
 
@@ -1960,17 +1804,7 @@ export default function CommunityDetailPage() {
               }`}
             >
               <span>{community.has_collaborated ? '✓' : '🤝'}</span>
-              {community.has_collaborated ? t('raffle.collaborator') : t('communityDetail.collabTitle')}
-            </button>
-          )}
-
-          {community.creator_id === profile?.id && (
-            <button
-              onClick={() => setShowCreateRaffle(true)}
-              title="Crear sorteo"
-              className="relative flex-shrink-0 flex items-center gap-1 text-xs font-display font-semibold px-2.5 py-1.5 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25 hover:bg-amber-500/25 hover:border-amber-500/40 hover:text-amber-300 transition-colors"
-            >
-              <span>🎁</span> {t('communityDetail.raffleTab')}
+              {community.has_collaborated ? t('collab.collaborator') : t('communityDetail.collabTitle')}
             </button>
           )}
 
@@ -2075,9 +1909,9 @@ export default function CommunityDetailPage() {
           <section className="bg-surface-card border border-surface-border rounded-2xl p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="font-display font-bold text-surface-text text-sm">🤝 {t('raffle.collabsTitle')}</h2>
+                <h2 className="font-display font-bold text-surface-text text-sm">🤝 {t('collab.title')}</h2>
                 <p className="text-xs text-surface-muted font-mono mt-1">
-                  {collabStats ? t('raffle.collabsStats', { n: collabStats.count, amount: formatEurFromCents(collabStats.total_cents) }) : '…'}
+                  {collabStats ? t('collab.stats', { n: collabStats.count, amount: formatEurFromCents(collabStats.total_cents) }) : '…'}
                 </p>
               </div>
               {collabStats?.count > 0 && (
@@ -2090,12 +1924,12 @@ export default function CommunityDetailPage() {
               )}
             </div>
             <p className="text-[11px] text-surface-muted leading-relaxed mt-2">
-              {t('raffle.collabFixed', { amount: formatEurFromCents(community.collab_amount_cents) })}
+              {t('collab.fixed', { amount: formatEurFromCents(community.collab_amount_cents) })}
             </p>
             {community.creator_id === profile?.id && !community.collab_available && (
               <p className="text-[11px] text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2 mt-2">
-                {t('raffle.collabNotReady')}{' '}
-                <button type="button" onClick={() => navigate('/wallet')} className="text-accent-glow underline">{t('raffle.goWallet')}</button>
+                {t('collab.notReady')}{' '}
+                <button type="button" onClick={() => navigate('/wallet')} className="text-accent-glow underline">{t('common.goWallet')}</button>
               </p>
             )}
             {showCollabList && collabStats?.collaborations?.length > 0 && (
@@ -2168,27 +2002,6 @@ export default function CommunityDetailPage() {
           )}
         </section>
 
-        {raffles.length > 0 && (
-          <section className="space-y-3">
-            <h2 className="font-display font-bold text-surface-text text-sm px-1">{t('communityDetail.rafflesTitle')}</h2>
-            <div className="space-y-3">
-              {raffles.map(raffle => (
-                <RaffleCard
-                  key={raffle.id}
-                  raffle={raffle}
-                  onChanged={loadRaffles}
-                  onDraw={handleDrawRaffle}
-                  onShare={handleShareRaffle}
-                  onRenew={handleRenewRafflePromo}
-                  onEndPromo={handleEndRafflePromo}
-                  onLike={handleLikeRaffle}
-                  onCollaborate={canCollaborate ? () => setShowCollabModal(true) : null}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-
         <EventSection
           title={t('communityDetail.currentEventsTitle')}
           empty="No hay eventos activos en esta comunidad."
@@ -2244,14 +2057,6 @@ export default function CommunityDetailPage() {
           onCountChange={(postId, delta) => {
             setPosts(ps => ps.map(p => p.id === postId ? { ...p, comment_count: Math.max(0, (p.comment_count || 0) + delta) } : p));
           }}
-        />
-      )}
-
-      {showCreateRaffle && (
-        <CreateRaffleModal
-          community={community}
-          onClose={() => setShowCreateRaffle(false)}
-          onCreate={handleCreateRaffle}
         />
       )}
 

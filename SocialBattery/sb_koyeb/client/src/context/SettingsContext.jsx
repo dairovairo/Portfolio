@@ -127,7 +127,6 @@ const STORAGE_KEYS = {
   muteCommunityChats:    'sb-mute-community-chats',
   muteCommunityThreads:  'sb-mute-community-threads',
   muteNewEvents:         'sb-mute-new-events',
-  muteNewRaffles:        'sb-mute-new-raffles',
   muteNewPools:          'sb-mute-new-pools',
   muteSnifferCheckins:   'sb-mute-sniffer-checkins',
   muteEventReminders:        'sb-mute-event-reminders',
@@ -301,9 +300,6 @@ export function SettingsProvider({ children }) {
   );
   const [muteNewEvents, setMuteNewEventsState] = useState(
     () => loadStorage(STORAGE_KEYS.muteNewEvents, 'false') === 'true'
-  );
-  const [muteNewRaffles, setMuteNewRafflesState] = useState(
-    () => loadStorage(STORAGE_KEYS.muteNewRaffles, 'false') === 'true'
   );
   const [muteNewPools, setMuteNewPoolsState] = useState(
     () => loadStorage(STORAGE_KEYS.muteNewPools, 'false') === 'true'
@@ -498,19 +494,6 @@ export function SettingsProvider({ children }) {
     });
   }, []);
 
-  const setMuteNewRaffles = useCallback((v) => {
-    localStorage.setItem(STORAGE_KEYS.muteNewRaffles, String(v));
-    setMuteNewRafflesState(v);
-    // El aviso de "nuevo sorteo en tu comunidad" (avioneta banner) es un
-    // web-push real que manda el servidor (notifyCommunityRaffleTargets en
-    // routes/community.js, fase 107) y que llega igual con la app en
-    // foreground o en segundo plano/cerrada, así que este ajuste tiene que
-    // persistir en el usuario (users.mute_new_raffles) — no basta con
-    // localStorage. Mismo patrón que mute_new_events / mute_new_pools.
-    import('../lib/api').then(({ api }) => {
-      api.patch('/users/me', { mute_new_raffles: v }).catch(() => {});
-    });
-  }, []);
 
   const setMuteNewPools = useCallback((v) => {
     localStorage.setItem(STORAGE_KEYS.muteNewPools, String(v));
@@ -662,10 +645,6 @@ export function SettingsProvider({ children }) {
       localStorage.setItem(STORAGE_KEYS.muteNewEvents, String(profile.mute_new_events));
       setMuteNewEventsState(profile.mute_new_events);
     }
-    if (typeof profile.mute_new_raffles === 'boolean') {
-      localStorage.setItem(STORAGE_KEYS.muteNewRaffles, String(profile.mute_new_raffles));
-      setMuteNewRafflesState(profile.mute_new_raffles);
-    }
     if (typeof profile.mute_event_recommendations === 'boolean') {
       localStorage.setItem(STORAGE_KEYS.muteEventRecommendations, String(profile.mute_event_recommendations));
       setMuteEventRecommendationsState(profile.mute_event_recommendations);
@@ -810,7 +789,6 @@ export function SettingsProvider({ children }) {
       muteCommunityChats, setMuteCommunityChats,
       muteCommunityThreads, setMuteCommunityThreads,
       muteNewEvents, setMuteNewEvents,
-      muteNewRaffles, setMuteNewRaffles,
       muteNewPools, setMuteNewPools,
       muteSnifferCheckins, setMuteSnifferCheckins,
       muteEventReminders, setMuteEventReminders,

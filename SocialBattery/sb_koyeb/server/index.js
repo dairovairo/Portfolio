@@ -23,7 +23,6 @@ const { refreshPlaySubscriptions, expireLapsedSubscriptions } = require('./lib/b
 const { expireStaleBatteries } = require('./lib/batteryExpiry');
 const { notifyPoolsStartingSoon, notifyEventsStartingSoon } = require('./jobs/reminders');
 const { runEventPromoPacingTick } = require('./jobs/eventPromoPacing');
-const { runAutoDrawTick } = require('./jobs/autoDrawRaffles');
 const { getNotificationDayKey } = require('./lib/notificationDay');
 const { INSTANCE_ID } = require('./lib/instanceId');
 const supabase = require('./lib/supabase');
@@ -411,21 +410,8 @@ cron.schedule('*/5 * * * *', () => {
   });
 });
 
-// Auto-sortear ganadores de sorteos vencidos (ends_at pasado, drawn_at
-// aún NULL). Corre cada minuto — es una consulta barata (índice sobre
-// ends_at + filtro por drawn_at IS NULL) y con premios modestos por
-// sorteo la ejecución de cada uno son unos pocos UPDATEs. Sin esto el
-// creador tenía que entrar y pulsar "Sortear" — ganadores no se
-// enteraban de que habían ganado hasta que se acordase. Ver
-// server/jobs/autoDrawRaffles.js.
-cron.schedule('* * * * *', () => {
-  runAutoDrawTick().catch(err => {
-    console.error('[CRON] Auto-draw raffles failed:', err);
-  });
-});
-
 // Liquidación de reservas de saldo de campañas que han terminado (evento
-// empezado, sorteo sorteado/vencido...). Ver jobs/settleAdHolds.js.
+// empezado, cancelado...). Ver jobs/settleAdHolds.js.
 cron.schedule('*/10 * * * *', () => {
   runSettleAdHoldsTick().catch(err => {
     console.error('[CRON] Settle ad holds failed:', err);

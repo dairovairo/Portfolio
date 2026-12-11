@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { localeTag } from '../lib/raffleTiers';
+import { localeTag } from '../lib/locale';
 import { useTranslation } from '../i18n';
 
 // Promoción gratis: lo que le queda a la cuenta. `status` es el free_promo que
@@ -23,7 +23,7 @@ export function FreePromoNote({ status }) {
   );
 }
 
-// "¿Promocionar?" de los formularios de crear evento y sorteo. La cantidad y
+// "¿Promocionar?" del formulario de crear evento. La cantidad y
 // el público se eligen en el paso siguiente.
 export default function FreePromoToggle({ hint, checked, onChange }) {
   const { t } = useTranslation();

@@ -151,7 +151,7 @@ export default function EventAdConfigPage() {
   const [insufficientFunds, setInsufficientFunds] = useState(false);
 
   // ── Audiencia (usuarios notificables) ─────────────────────────────────
-  // Mismo patrón que RaffleAdAudiencePage: al montar la pantalla se pide
+  // Al montar la pantalla se pide
   // el tamaño total del pool (POST /community/events/promotion-audience) y,
   // si el usuario activa el filtro de intereses, se hace una segunda
   // llamada que cruza users.interests con las categorías del evento (que

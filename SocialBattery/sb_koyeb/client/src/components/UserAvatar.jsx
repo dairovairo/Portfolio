@@ -1,4 +1,4 @@
-export default function RaffleAvatar({ user }) {
+export default function UserAvatar({ user }) {
   if (user?.avatar_url) {
     return <img src={user.avatar_url} alt="" className="w-8 h-8 rounded-full object-cover border border-surface-border" />;
   }

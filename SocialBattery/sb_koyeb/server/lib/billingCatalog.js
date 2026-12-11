@@ -37,9 +37,6 @@ const VOLT_SUB_WEEKLY_VOLTS = 150;
 // Recompensa diaria por actualizar la batería (espejo de client/src/lib/currency.js).
 const DAILY_BATTERY_REWARD = 25;
 
-// Tarifa fija del sorteo Community (además, requiere Enterprise).
-const COMMUNITY_RAFFLE_FEE_CENTS = 1000;
-
 function findProduct(productId) {
   if (WALLET_PACKS[productId]) return { id: productId, ...WALLET_PACKS[productId] };
   if (VOLT_PACKS[productId]) return { id: productId, ...VOLT_PACKS[productId] };
@@ -54,7 +51,6 @@ function publicCatalog() {
     volt_packs: map(VOLT_PACKS),
     subscriptions: map(SUBSCRIPTIONS).map(({ flag, ...rest }) => rest),
     play_base_plan_id: PLAY_BASE_PLAN_ID,
-    community_raffle_fee_cents: COMMUNITY_RAFFLE_FEE_CENTS,
   };
 }
 
@@ -65,7 +61,6 @@ module.exports = {
   PLAY_BASE_PLAN_ID,
   VOLT_SUB_WEEKLY_VOLTS,
   DAILY_BATTERY_REWARD,
-  COMMUNITY_RAFFLE_FEE_CENTS,
   findProduct,
   publicCatalog,
 };

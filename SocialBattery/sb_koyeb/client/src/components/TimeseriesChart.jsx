@@ -5,9 +5,8 @@ import { api } from '../lib/api';
 // Gráfico temporal para el dashboard de publicidad (fase 126)
 // ─────────────────────────────────────────────────────────────────────────
 // Un solo componente reutilizable que pinta la evolución de una métrica
-// de un evento/sorteo/comunidad desde su creación hasta ahora. Se
-// integra en las subpáginas CommunityDashboardEventPage y
-// CommunityDashboardRafflePage.
+// de un evento o de la comunidad desde su creación hasta ahora. Se
+// integra en CommunityDashboardEventPage y en el dashboard de comunidad.
 //
 // UI:
 //   · Selector de métrica (píldoras) — las que aplican al entity
@@ -39,24 +38,17 @@ const METRIC_CATALOG = {
     { key: 'url_clicks',    label: '🔗 Clicks al enlace',
       show: (ev) => !!ev?.url },
   ],
-  raffle: [
-    { key: 'targets', label: '🎯 Asignados' },
-    { key: 'shown',   label: '📢 Enseñados' },
-    { key: 'clicks',  label: '👆 Clicks banner' },
-  ],
   community: [
     // Métricas AGREGADAS de toda la comunidad — resumen que antes solo
     // vivía en cifras planas en la página principal del dashboard.
     // Ahora también se pueden graficar en el tiempo, con el mismo
-    // componente que ya usan evento y sorteo. Ver METRIC_SOURCES en
+    // componente que ya usan los eventos. Ver METRIC_SOURCES en
     // server/routes/community.js: cada una hace un fetch previo de los
-    // ids de eventos/sorteos de la comunidad y filtra los timestamps
+    // ids de eventos de la comunidad y filtra los timestamps
     // por ese conjunto — así se agrega toda la actividad publicitaria
     // sin depender de contadores acumulados nuevos.
     { key: 'event_sends',   label: '📅 Envíos push (eventos)' },
     { key: 'event_clicks',  label: '📅 Clicks push (eventos)' },
-    { key: 'raffle_shown',  label: '🎁 Banners mostrados (sorteos)' },
-    { key: 'raffle_clicks', label: '🎁 Clicks banner (sorteos)' },
     { key: 'url_clicks',    label: '🔗 Clicks al enlace' },
   ],
 };
@@ -235,7 +227,7 @@ export default function TimeseriesChart({
   if (!catalog.length) {
     return (
       <section className="bg-surface-card border border-surface-border rounded-2xl p-4 text-[11px] font-mono text-surface-muted">
-        No hay métricas temporales para este {entityType === 'raffle' ? 'sorteo' : entityType === 'event' ? 'evento' : 'ítem'}.
+        No hay métricas temporales para este {entityType === 'event' ? 'evento' : 'ítem'}.
       </section>
     );
   }

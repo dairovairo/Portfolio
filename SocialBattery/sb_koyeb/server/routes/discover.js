@@ -40,7 +40,7 @@ async function getExcludedIds(userId) {
 
 // GET /api/discover/nearby — usuarios cerca de mi ubicación habitual
 // (users.home_lat/lng, la misma ubicación "de casa" resuelta que ya usan
-// las notificaciones de eventos/sorteos por cercanía en community.js).
+// las notificaciones de eventos por cercanía en community.js).
 router.get('/nearby', requireAuth, async (req, res) => {
   const userId = req.user.id;
   const radiusKm = Math.min(MAX_RADIUS_KM, Math.max(1, Number(req.query.radius_km) || DEFAULT_RADIUS_KM));

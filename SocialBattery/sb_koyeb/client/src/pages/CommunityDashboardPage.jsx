@@ -10,7 +10,7 @@ import { useTranslation } from '../i18n';
 // ── Acciones sobre una promoción (fase 112) ────────────────────────────────
 // Renovar y finalizar reutilizan el mismo modelo de dos botones al pie de
 // cada tarjeta. Renovar navega a la página de configuración correspondiente
-// (EventAdConfigPage / RaffleAdAudiencePage) — donde el usuario ajusta plan,
+// (EventAdConfigPage) — donde el usuario ajusta plan,
 // aforo o filtros y confirma —, así que aquí solo se dispara la navegación.
 // Finalizar hace el POST directamente porque no hay parámetros que elegir:
 // cerrar es cerrar. Por eso finalizar sí necesita confirmación explícita
@@ -24,42 +24,25 @@ import { useTranslation } from '../i18n';
 //
 //   · Eventos Premium/Ultra → notificaciones push contratadas, enviadas y
 //     clicadas (ver community_events + event_promo_notifications).
-//   · Sorteos Light/Volt/Community → banners voladores asignados, enseñados
-//     y clicados (ver community_raffles + raffle_banner_targets).
 //
 // Todo lo pesado lo agrega Postgres (RPC de la fase 111); aquí solo se pinta
 // lo que devuelve GET /community/communities/:id/dashboard.
 //
 // Vocabulario que se usa en toda la pantalla, para que signifique siempre lo
 // mismo:
-//   · Contratadas → lo que se pidió (notification_count / banner_views_contracted).
-//   · Enviadas / Enseñadas → lo que de verdad salió. Es la base de cobro.
+//   · Contratadas → lo que se pidió (notification_count).
+//   · Enviadas → lo que de verdad salió. Es la base de cobro.
 //   · Clicks → gente DISTINTA que abrió el contenido desde el anuncio. No son
 //     visitas: se cuenta el primer click de cada persona, no los rebotes.
 //   · Interesado → sus intereses de perfil cruzaban con las categorías del
 //     evento/comunidad EN EL MOMENTO del envío (se congela por fila, no se
 //     recalcula: los intereses cambian con el tiempo).
 
-export const TIER_STYLE = {
-  light:     { emoji: '🎫', text: 'text-amber-300', bar: 'bg-amber-400', pill: 'bg-amber-500/10 text-amber-300 border-amber-500/25' },
-  volt:      { emoji: '⚡', text: 'text-blue-300',  bar: 'bg-blue-400',  pill: 'bg-blue-500/10 text-blue-300 border-blue-500/25' },
-  community: { emoji: '🏠', text: 'text-red-300',   bar: 'bg-red-400',   pill: 'bg-red-500/10 text-red-300 border-red-500/25' },
-};
-
 export const PLAN_STYLE = {
   ultra:   { emoji: '🚀', labelKey: 'planUltra',   pill: 'bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-500/25' },
   premium: { emoji: '⚡', labelKey: 'planPremium', pill: 'bg-accent-primary/10 text-accent-glow border-accent-primary/25' },
   basic:   { emoji: '·',  labelKey: 'planBasic',   pill: 'bg-surface-bg text-surface-muted border-surface-border' },
 };
-
-// Sin pagos no hay tipos de sorteo: solo se marca el que está promocionado.
-function RafflePill({ raffle }) {
-  const { t } = useTranslation();
-  const style = TIER_STYLE[raffle.tier] || TIER_STYLE.light;
-  if (PAYMENTS_ENABLED) return <Pill className={style.pill}>{style.emoji} {raffle.tier_label}</Pill>;
-  if (raffle.contracted == null) return null;
-  return <Pill className={style.pill}>🚀 {t('free.promoted')}</Pill>;
-}
 
 export function fmt(n, lang = 'es') {
   const tag = lang === 'en' ? 'en-US' : lang === 'fr' ? 'fr-FR' : 'es-ES';
@@ -95,10 +78,10 @@ export function Pill({ className = '', children }) {
 // o pulsando cualquiera de los dos botones — mientras se envía el POST se
 // deshabilita "Sí, finalizar" y se pone un spinner, para que un doble tap
 // no dispare dos peticiones.
-export function ConfirmEndModal({ open, kind, title, onCancel, onConfirm, busy }) {
+export function ConfirmEndModal({ open, title, onCancel, onConfirm, busy }) {
   const { t } = useTranslation();
   if (!open) return null;
-  const label = kind === 'event' ? t('dashboardDetail.confirmLabelEvt') : t('dashboardDetail.confirmLabelRaf');
+  const label = t('dashboardDetail.confirmLabelEvt');
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm px-4 pb-safe"
@@ -114,7 +97,7 @@ export function ConfirmEndModal({ open, kind, title, onCancel, onConfirm, busy }
             {t('dashboardDetail.confirmSubject', { label })} <span className="text-surface-text">{title}</span>.
           </p>
           <p className="text-[11px] text-surface-muted mt-2 leading-relaxed">
-            {kind === 'event' ? t('dashboardDetail.confirmExplainEvt') : t('dashboardDetail.confirmExplainRaf')}
+            {t('dashboardDetail.confirmExplainEvt')}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -140,16 +123,13 @@ export function ConfirmEndModal({ open, kind, title, onCancel, onConfirm, busy }
 }
 
 // Botones Renovar / Finalizar al pie de la tarjeta. can_end y can_renew los
-// calcula el servidor. Sin contrato de pago (evento Basic, sorteo Volt) no hay
-// nada que gestionar.
-export function PromotionActions({ row, kind, onRenew, onEnd, hasContract, neverPromoted = false }) {
+// calcula el servidor. Sin contrato (evento Basic) no hay nada que gestionar.
+export function PromotionActions({ row, onRenew, onEnd, hasContract }) {
   const { t } = useTranslation();
   if (!hasContract) return null;
 
-  const isOver = kind === 'event' ? row.started || row.cancelled : row.ended;
-  const overLabel = kind === 'event'
-    ? t(row.cancelled ? 'eventManage.cancelledTag' : 'dashboardDetail.overEvent')
-    : t(row.drawn_at ? 'dashboardDetail.overRaffleDrawn' : 'dashboardDetail.overRaffleEnded');
+  const isOver = row.started || row.cancelled;
+  const overLabel = t(row.cancelled ? 'eventManage.cancelledTag' : 'dashboardDetail.overEvent');
 
   return (
     <div className="border-t border-surface-border/60 pt-3 space-y-2">
@@ -160,23 +140,20 @@ export function PromotionActions({ row, kind, onRenew, onEnd, hasContract, never
           <button
             onClick={onRenew}
             disabled={!row.can_renew}
-            title={kind === 'event' ? t('dashboardDetail.renewEventTitle') : t('dashboardDetail.renewRaffleTitle')}
+            title={t('dashboardDetail.renewEventTitle')}
             className="flex-1 py-2 rounded-xl bg-accent-primary/15 text-accent-glow border border-accent-primary/30 hover:bg-accent-primary/25 text-xs font-display font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            {neverPromoted ? `🚀 ${t('free.promoteTitle')}` : t('dashboardDetail.renewBtn')}
+            {t('dashboardDetail.renewBtn')}
           </button>
-          {!neverPromoted && <button
+          <button
             onClick={onEnd}
             disabled={!row.can_end}
-            title={kind === 'event' ? t('dashboardDetail.endEventTitle') : t('dashboardDetail.endRaffleTitle')}
+            title={t('dashboardDetail.endEventTitle')}
             className="flex-1 py-2 rounded-xl bg-surface-bg border border-red-500/25 text-red-300 hover:bg-red-500/10 text-xs font-display font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('dashboardDetail.endBtn')}
-          </button>}
+          </button>
         </div>
-      )}
-      {!isOver && kind === 'raffle' && row.tier === 'community' && !row.can_renew && (
-        <p className="text-[10px] text-surface-muted leading-relaxed">{t('dashboardDetail.noticeCooldown')}</p>
       )}
     </div>
   );
@@ -191,7 +168,7 @@ export function EnterpriseUpsell() {
       <p className="font-display font-bold text-surface-text text-sm">📊 {t('dashboardDetail.upsellTitle')}</p>
       <p className="text-[11px] text-surface-muted leading-relaxed">{t('dashboardDetail.upsellText')}</p>
       <button onClick={() => navigate('/shop')} className="text-xs font-display font-semibold text-accent-glow underline">
-        {t('raffle.goShop')}
+        {t('common.goShop')}
       </button>
     </section>
   );
@@ -234,9 +211,6 @@ export function ProgressBar({ value, barClass = 'bg-accent-primary' }) {
 //     job de pacing. El aviso inmediato a los miembros de la propia
 //     comunidad se manda siempre, tengan intereses afines o no (ver POST
 //     /events en routes/community.js), y esos envíos también están aquí.
-//   · En un SORTEO Light sí sale 100 %: su pool excluye por definición a los
-//     miembros de la comunidad, así que no hay envíos "de comunidad" que se
-//     salten el filtro.
 //
 // La conclusión automática de abajo (el "lift") solo se saca sin filtro: con
 // filtro, el segmento de no interesados es un residuo de miembros de la
@@ -528,144 +502,9 @@ export function EventCard({ event, onOpen, onRenew, onEnd }) {
 
       <PromotionActions
         row={event}
-        kind="event"
         onRenew={() => onRenew(event)}
         onEnd={() => onEnd(event)}
         hasContract={event.promoted}
-      />
-    </div>
-  );
-}
-
-// Fase 124 — panel compacto para el LISTADO del dashboard, mismo
-// patrón que EventCardCompact. El detalle vive en
-// CommunityDashboardRafflePage. Enseña lo justo para saber qué te está
-// pasando con cada sorteo (tier, estado del sorteo, clicks del banner,
-// CTR si aplica) y un chevron que empuja a abrir el detalle.
-export function RaffleCardCompact({ raffle, onOpen }) {
-  const { t, lang } = useTranslation();
-  const style = TIER_STYLE[raffle.tier] || TIER_STYLE.light;
-  const clicks = raffle.clicks?.total || 0;
-  // Estado que se muestra en la sublínea. Mismo criterio que el
-  // RaffleCard grande (drawn_at → "sorteado", ends_at pasado sin
-  // sortear → "terminó", si no "termina el ..."). Los tres estados
-  // ya llegan calculados desde el server (r.drawn_at / r.ended), lo
-  // que hacemos aquí es solo formatear.
-  const statusLabel = raffle.drawn_at
-    ? t('dashboardDetail.raffleDrawnDate', { date: fmtDate(raffle.drawn_at, lang) })
-    : raffle.ended ? t('dashboardDetail.raffleEndedDate', { date: fmtDate(raffle.ends_at, lang) }) : t('dashboardDetail.raffleEndsDate', { date: fmtDate(raffle.ends_at, lang) });
-
-  return (
-    <button
-      onClick={() => onOpen(raffle.id)}
-      className="w-full text-left bg-surface-card border border-surface-border rounded-2xl p-3.5 flex items-center gap-3 hover:border-accent-primary/40 hover:bg-surface-card/80 transition-all"
-    >
-      <div className="flex-1 min-w-0 space-y-1">
-        <div className="flex items-center gap-2 min-w-0">
-          <p className="font-display font-bold text-surface-text text-sm truncate">{raffle.title}</p>
-          <RafflePill raffle={raffle} />
-        </div>
-        <p className="text-[10px] font-mono text-surface-muted">{statusLabel}</p>
-        <div className="flex items-center gap-3 text-[11px] font-mono">
-          <span className="text-surface-muted">
-            👆 <span className="text-accent-glow">{fmt(clicks, lang)}</span> clicks
-          </span>
-          <span className="text-surface-muted">
-            📈 CTR <span className="text-accent-glow">{pct(raffle.ctr, lang)}</span>
-          </span>
-        </div>
-      </div>
-      <span className="text-surface-muted text-xl leading-none flex-shrink-0" aria-hidden="true">›</span>
-    </button>
-  );
-}
-
-export function RaffleCard({ raffle, onOpen, onRenew, onEnd }) {
-  const { t, lang } = useTranslation();
-  const style = TIER_STYLE[raffle.tier] || TIER_STYLE.light;
-  const neverPromoted = raffle.tier === 'light' && raffle.contracted == null;
-
-  return (
-    <div className="bg-surface-card border border-surface-border rounded-2xl p-4 space-y-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <button
-            onClick={() => onOpen(raffle.id)}
-            className="font-display font-bold text-surface-text text-sm text-left truncate hover:text-accent-glow transition-colors block max-w-full"
-          >
-            {raffle.title}
-          </button>
-          <p className="text-[10px] font-mono text-surface-muted mt-0.5">
-            {raffle.drawn_at
-              ? t('dashboardDetail.raffleDrawnDate', { date: fmtDate(raffle.drawn_at, lang) })
-              : raffle.ended ? t('dashboardDetail.raffleEndedDate', { date: fmtDate(raffle.ends_at, lang) }) : t('dashboardDetail.raffleEndsDate', { date: fmtDate(raffle.ends_at, lang) })}
-          </p>
-        </div>
-        <RafflePill raffle={raffle} />
-      </div>
-
-      {raffle.contracted != null && (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-            <span className="text-surface-muted">{t('dashboardDetail.bannersContracted')}</span>
-            <span className="text-surface-text">{fmt(raffle.shown, lang)} / {fmt(raffle.contracted, lang)}</span>
-          </div>
-          <ProgressBar value={raffle.progress} barClass={style.bar} />
-        </div>
-      )}
-
-      {neverPromoted ? (
-        <p className="text-[11px] text-surface-muted leading-relaxed">{t('free.raffleNotPromoted')}</p>
-      ) : (
-      <>
-      <div className="grid grid-cols-3 gap-2">
-        <StatTile
-          label={t('dashboardDetail.bannersShown')}
-          value={fmt(raffle.shown, lang)}
-          hint={raffle.pending > 0 ? t('dashboardDetail.bannersPending', { n: fmt(raffle.pending, lang) }) : t('dashboardDetail.bannersComplete')}
-        />
-        <StatTile label={t('dashboardDetail.clicksLabel')} value={fmt(raffle.clicks.total, lang)} accent="text-accent-glow" />
-        <StatTile label={t('dashboardDetail.ctrCol')} value={pct(raffle.ctr, lang)} accent="text-accent-glow" />
-      </div>
-
-      {/* La avioneta sale la próxima vez que cada persona abre el menú
-          principal, como mucho una cada 15 min: tener pendientes es normal. */}
-      <p className="text-[11px] text-surface-muted leading-relaxed">
-        {raffle.pending > 0 ? t('dashboardDetail.targetsPending', { n: fmt(raffle.pending, lang) }) : t('dashboardDetail.targetsAll')}
-      </p>
-
-      <InterestBreakdown
-        data={raffle}
-        filtered={raffle.banner_interested_only}
-        unit={t('dashboardDetail.unitBanners')}
-        filteredNote={t('dashboardDetail.filterNoteRaf')}
-      />
-      </>
-      )}
-
-      {raffle.participants != null && (
-        <div className="border-t border-surface-border/60 pt-3 text-[11px] font-mono text-surface-muted">
-          {t('dashboardDetail.participantsCount', { n: fmt(raffle.participants, lang) })}
-          {PAYMENTS_ENABLED && raffle.goal_cents > 0 && ` · 🎯 ${formatEurFromCents(raffle.raised_cents)} / ${formatEurFromCents(raffle.goal_cents)}`}
-        </div>
-      )}
-
-      {raffle.promo_ended_at && !raffle.ended && (PAYMENTS_ENABLED || raffle.contracted != null) && (
-        <div className="border-t border-surface-border/60 pt-3">
-          <Pill className="bg-red-500/10 text-red-300 border-red-500/25">{t('dashboardDetail.promoEndedTag')}</Pill>
-          <p className="text-[11px] text-surface-muted mt-2 leading-relaxed">
-            {t('dashboardDetail.promoEndedExpl', { date: fmtDate(raffle.promo_ended_at, lang) })}
-          </p>
-        </div>
-      )}
-
-      <PromotionActions
-        row={raffle}
-        kind="raffle"
-        onRenew={() => onRenew(raffle)}
-        onEnd={() => onEnd(raffle)}
-        hasContract={raffle.tier === 'light' || raffle.tier === 'community'}
-        neverPromoted={neverPromoted}
       />
     </div>
   );
@@ -679,7 +518,6 @@ export default function CommunityDashboardPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('events');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -699,8 +537,7 @@ export default function CommunityDashboardPage() {
   }, [load]);
 
   // NOTA (fase 124): los handlers de renovar/finalizar campaña de eventos
-  // Y sorteos viven ahora en sus subpáginas correspondientes
-  // (CommunityDashboardEventPage y CommunityDashboardRafflePage). Esta
+  // viven en su subpágina (CommunityDashboardEventPage). Esta
   // página es solo el LISTADO — al tapear cualquier fila se navega al
   // detalle y allí se ejecutan las acciones. Sin esto, el listado
   // arrastraría la mitad del estado (ending, endingBusy, modales) para
@@ -712,11 +549,6 @@ export default function CommunityDashboardPage() {
   const events = useMemo(() => {
     if (!data?.events) return [];
     return [...data.events].sort((a, b) => (b.clicks.total - a.clicks.total) || (b.sends.total - a.sends.total));
-  }, [data]);
-
-  const raffles = useMemo(() => {
-    if (!data?.raffles) return [];
-    return [...data.raffles].sort((a, b) => (b.clicks.total - a.clicks.total) || (b.shown - a.shown));
   }, [data]);
 
   if (loading) {
@@ -752,7 +584,6 @@ export default function CommunityDashboardPage() {
   }
 
   const s = data.summary;
-  const activeRows = tab === 'events' ? events : raffles;
 
   return (
     <div className="min-h-screen bg-surface-bg noise">
@@ -780,10 +611,8 @@ export default function CommunityDashboardPage() {
 
       <main className="max-w-lg mx-auto px-4 pb-28 pt-4 space-y-5">
         {/* ── Resumen global ──────────────────────────────────────────────
-            "Impresiones" junta dos cosas que no son idénticas pero sí
-            comparables: notificaciones de evento entregadas y banners de
-            sorteo enseñados. Las dos son "una vez que tu anuncio apareció
-            delante de alguien", que es lo que interesa sumar aquí. */}
+            "Impresiones" son las notificaciones de evento entregadas: cada
+            vez que tu anuncio apareció delante de alguien. */}
         <section className="bg-surface-card border border-surface-border rounded-2xl p-4 space-y-3">
           <h2 className="font-display font-bold text-surface-text text-sm">{t('dashboardDetail.summaryTitle')}</h2>
           <div className="grid grid-cols-3 gap-2">
@@ -791,7 +620,7 @@ export default function CommunityDashboardPage() {
             <StatTile label={t('dashboardDetail.kpiClicks')} value={fmt(s.total_clicks, lang)} accent="text-accent-glow" hint={t('dashboardDetail.kpiClicksHint')} />
             <StatTile label={t('dashboardDetail.kpiCtr')} value={pct(s.total_ctr, lang)} accent="text-accent-glow" />
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2">
             <div className="bg-surface-bg border border-surface-border rounded-xl px-3 py-2.5">
               <p className="text-[10px] font-mono text-surface-muted">{t('dashboardDetail.eventsBlock')}</p>
               <p className="font-display font-bold text-surface-text text-sm mt-0.5">
@@ -799,15 +628,6 @@ export default function CommunityDashboardPage() {
               </p>
               <p className="text-[10px] text-surface-muted mt-0.5">
                 {t('dashboardDetail.eventsBlockSub', { ctr: pct(s.event_ctr, lang), promoted: fmt(s.events_promoted, lang), total: fmt(s.events_total, lang) })}
-              </p>
-            </div>
-            <div className="bg-surface-bg border border-surface-border rounded-xl px-3 py-2.5">
-              <p className="text-[10px] font-mono text-surface-muted">{t('dashboardDetail.rafflesBlock')}</p>
-              <p className="font-display font-bold text-surface-text text-sm mt-0.5">
-                {fmt(s.raffle_clicks, lang)} <span className="font-normal text-surface-muted text-xs">{t('dashboardDetail.ofX', { n: fmt(s.raffle_shown, lang) })}</span>
-              </p>
-              <p className="text-[10px] text-surface-muted mt-0.5">
-                {t('dashboardDetail.rafflesBlockSub', { ctr: pct(s.raffle_ctr, lang), total: fmt(s.raffles_total, lang) })}
               </p>
             </div>
           </div>
@@ -818,8 +638,8 @@ export default function CommunityDashboardPage() {
 
         {/* Fase 121 — clicks a URL externa de la comunidad. Es un
             contador DISTINTO al bloque de arriba: allí se mide CTR de
-            personas únicas del ANUNCIO interno (push del evento,
-            avioneta del sorteo); aquí se mide cuánta gente ha tapeado
+            personas únicas del ANUNCIO interno (push del evento);
+            aquí se mide cuánta gente ha tapeado
             el 🔗 externo de tu comunidad. Los reboteos SÍ cuentan (el
             mismo usuario abriendo tres veces suma tres) porque lo que
             interesa medir es la tracción bruta del enlace, no el CTR
@@ -829,8 +649,7 @@ export default function CommunityDashboardPage() {
             evento (CommunityDashboardEventPage → EventCard) porque
             saber el total ciego servía de poco; lo que ayuda al
             organizador es ver cuál es el evento que le trae más gente
-            a su web. Ver mini-bloque "🔗 Enlace externo" en EventCard.
-            Los sorteos no tienen URL (fase 122). */}
+            a su web. Ver mini-bloque "🔗 Enlace externo" en EventCard. */}
         {s.community_url_clicks != null && (
           <section className="bg-surface-card border border-surface-border rounded-2xl p-4 space-y-2">
             <h2 className="font-display font-bold text-surface-text text-sm flex items-center gap-2">
@@ -854,8 +673,7 @@ export default function CommunityDashboardPage() {
         {/* Fase 126 — gráfico temporal para las métricas agregadas de la
             comunidad. Fase 128 amplió el catálogo: además de los clicks
             al enlace ya existentes, ahora se pueden graficar los
-            envíos/clicks push totales de eventos y los banners/clicks
-            totales de sorteos. Por eso el bloque ya no está condicionado
+            envíos/clicks push totales de eventos. Por eso el bloque ya no está condicionado
             a que la comunidad tenga URL — con actividad publicitaria
             (aunque no haya enlace propio) el gráfico ya aporta datos. */}
         {s.advanced ? (
@@ -896,49 +714,20 @@ export default function CommunityDashboardPage() {
           </section>
         )}
 
-        {/* ── Pestañas ─────────────────────────────────────────────────── */}
-        <div className="flex items-center gap-2">
-          {[
-            { key: 'events',  label: t('dashboardDetail.tabEvents', { n: events.length }) },
-            { key: 'raffles', label: t('dashboardDetail.tabRaffles', { n: raffles.length }) },
-          ].map(tb => (
-            <button
-              key={tb.key}
-              onClick={() => setTab(tb.key)}
-              className={`flex-1 py-2 rounded-xl text-xs font-display font-semibold border transition-colors ${
-                tab === tb.key
-                  ? 'bg-accent-primary/15 text-accent-glow border-accent-primary/30'
-                  : 'bg-surface-card text-surface-muted border-surface-border hover:text-surface-text'
-              }`}
-            >
-              {tb.label}
-            </button>
-          ))}
-        </div>
-
-        {activeRows.length === 0 ? (
+        <h2 className="font-display font-bold text-surface-text text-sm">{t('dashboardDetail.tabEvents', { n: events.length })}</h2>
+        {events.length === 0 ? (
           <div className="text-center py-10 border border-surface-border rounded-2xl bg-surface-card px-6">
-            <p className="text-sm text-surface-muted leading-relaxed">
-              {tab === 'events' ? t('dashboardDetail.emptyEvents') : t('dashboardDetail.emptyRaffles')}
-            </p>
+            <p className="text-sm text-surface-muted leading-relaxed">{t('dashboardDetail.emptyEvents')}</p>
           </div>
         ) : (
           <div className="space-y-3">
-            {tab === 'events'
-              ? events.map(e => (
-                  <EventCardCompact
-                    key={e.id}
-                    event={e}
-                    onOpen={id => navigate(`/community/${communityId}/dashboard/event/${id}`)}
-                  />
-                ))
-              : raffles.map(r => (
-                  <RaffleCardCompact
-                    key={r.id}
-                    raffle={r}
-                    onOpen={id => navigate(`/community/${communityId}/dashboard/raffle/${id}`)}
-                  />
-                ))}
+            {events.map(e => (
+              <EventCardCompact
+                key={e.id}
+                event={e}
+                onOpen={id => navigate(`/community/${communityId}/dashboard/event/${id}`)}
+              />
+            ))}
           </div>
         )}
 
@@ -949,7 +738,7 @@ export default function CommunityDashboardPage() {
               <div key={h.id} className="bg-surface-card border border-surface-border rounded-2xl p-3.5 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <p className="font-display font-semibold text-surface-text text-xs truncate">
-                    {h.kind === 'event' ? '📅' : '🎁'} {h.title}
+                    📅 {h.title}
                   </p>
                   {PAYMENTS_ENABLED && (
                     <span className="text-[11px] font-mono text-surface-text whitespace-nowrap">{formatEurFromCents(h.charged_cents || 0)}</span>

@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 // Promoción gratis (pagos apagados)
 // ─────────────────────────────────────────────────────────────────────────
-// Sin pagos, promocionar eventos y sorteos no cuesta nada. El tope es por
+// Sin pagos, promocionar eventos no cuesta nada. El tope es por
 // CUENTA, no por comunidad: si fuera por comunidad bastaría con crear más.
 // La comprobación definitiva es atómica en SQL (free_promo_launch, phase 136).
 //
@@ -11,7 +11,7 @@
 const supabase = require('./supabase');
 const wallet = require('./wallet');
 
-const MAX_UNITS = 500;       // avisos o banners por campaña
+const MAX_UNITS = 500;       // avisos por campaña
 const MAX_ACTIVE = 2;        // campañas a la vez
 const MAX_PER_MONTH = 4;     // campañas (incluye renovar) cada 30 días
 const MONTH_MS = 30 * 24 * 3600 * 1000;

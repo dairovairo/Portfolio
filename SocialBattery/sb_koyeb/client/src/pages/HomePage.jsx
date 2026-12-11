@@ -10,7 +10,6 @@ import FriendCard from '../components/FriendCard';
 import BadgeUnlockModal from '../components/BadgeUnlockModal';
 import TutorialOverlay from '../components/TutorialOverlay';
 import BottomNav from '../components/BottomNav';
-import RaffleBannerFlyover from '../components/RaffleBannerFlyover';
 import DiscoverSection from '../components/DiscoverSection';
 import { getBatteryColor, formatRelativeTime, getEffectiveBatteryLevel, isBatteryExpired } from '../lib/battery';
 import { supabase } from '../lib/supabase';
@@ -928,7 +927,6 @@ export default function HomePage() {
       </main>
 
       <BottomNav pendingCount={pendingCount} unreadCount={unreadCount} />
-      <RaffleBannerFlyover />
     </div>
   );
 }

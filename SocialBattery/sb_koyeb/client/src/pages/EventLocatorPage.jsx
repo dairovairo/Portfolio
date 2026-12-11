@@ -431,7 +431,7 @@ export default function EventLocatorPage() {
             {needsVolt && (
               <div className="mt-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
                 {t('locator.voltNeeded')}{' '}
-                <button type="button" onClick={() => navigate('/shop')} className="text-accent-glow underline">{t('raffle.goShop')}</button>
+                <button type="button" onClick={() => navigate('/shop')} className="text-accent-glow underline">{t('common.goShop')}</button>
               </div>
             )}
           </div>

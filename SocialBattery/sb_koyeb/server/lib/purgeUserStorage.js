@@ -13,9 +13,9 @@ const supabase = require('./supabase');
 //     historial. Los mensajes en sí ya se borran en cascada por la BD; el
 //     archivo bajo storage lo cubrirá un job periódico de "objetos sin
 //     referencia" (pendiente).
-//   - community-posts / raffle-images / raffle-prizes — están indexados
-//     por communityId/raffleId, no por userId, así que se limpian con la
-//     comunidad/sorteo cuando se eliminan esos. Si el usuario era el
+//   - community-posts y las imágenes antiguas de sorteos — están indexadas
+//     por communityId, no por userId, así que se limpian con la comunidad
+//     cuando se elimina. Si el usuario era el
 //     dueño de una comunidad, la comunidad NO se borra en cascada al
 //     eliminar la cuenta (creator_id es ON DELETE SET NULL); esa
 //     comunidad queda "huérfana" y la moderación decide qué hacer.

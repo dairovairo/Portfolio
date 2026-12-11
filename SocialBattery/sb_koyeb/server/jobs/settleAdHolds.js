@@ -5,14 +5,11 @@
 // cubre los finales "naturales", que no pasan por ninguna ruta:
 //   * Evento: empieza (el reparto deja de enviar), se entrega todo lo
 //     contratado, pasa a basic, se cancela o desaparece.
-//   * Sorteo: se sortea, llega su ends_at, se cierra la promo, se enseñan
-//     todos los banners contratados, o desaparece.
 // Se cobra lo entregado a partir de las unidades gratis; el resto vuelve.
 
 const supabase = require('../lib/supabase');
 const { settleCampaign } = require('../lib/wallet');
 const { countBillableBanners } = require('../lib/eventPromotion');
-const { countRaffleShown } = require('../lib/raffles');
 const { selectInChunks } = require('../lib/paginate');
 
 async function settleEventHolds(holds) {
@@ -49,33 +46,6 @@ async function settleEventHolds(holds) {
   }
 }
 
-async function settleRaffleHolds(holds) {
-  if (!holds.length) return;
-  const raffles = await selectInChunks(holds.map(h => h.target_id), ids => supabase
-    .from('community_raffles')
-    .select('id, ends_at, drawn_at, promo_ended_at, banner_views_contracted')
-    .in('id', ids).order('id'));
-  const byId = new Map(raffles.map(r => [r.id, r]));
-  const now = Date.now();
-
-  for (const h of holds) {
-    const r = byId.get(h.target_id);
-    try {
-      const shown = r ? await countRaffleShown(r.id) : 0;
-      let reason = null;
-      if (!r) reason = 'raffle_missing';
-      else if (r.drawn_at) reason = 'raffle_drawn';
-      else if (new Date(r.ends_at).getTime() <= now) reason = 'raffle_ended';
-      else if (r.promo_ended_at) reason = 'promotion_ended';
-      else if (r.banner_views_contracted && shown >= r.banner_views_contracted) reason = 'fully_delivered';
-      if (!reason) continue;
-      await settleCampaign({ kind: 'raffle', targetId: h.target_id, unitsDelivered: shown, reason });
-    } catch (err) {
-      console.error(`[settle] raffle ${h.target_id}:`, err.message);
-    }
-  }
-}
-
 async function runSettleAdHoldsTick() {
   const { data: holds, error } = await supabase
     .from('ad_holds')
@@ -89,7 +59,6 @@ async function runSettleAdHoldsTick() {
   }
   if (!holds?.length) return;
   await settleEventHolds(holds.filter(h => h.kind === 'event'));
-  await settleRaffleHolds(holds.filter(h => h.kind === 'raffle'));
 }
 
 module.exports = { runSettleAdHoldsTick };

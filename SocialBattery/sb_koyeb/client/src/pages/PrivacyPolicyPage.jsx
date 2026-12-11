@@ -48,7 +48,7 @@ export default function PrivacyPolicyPage() {
             <p>
               SocialBattery ("la app", "nosotros") es una aplicación social que permite a
               sus usuarios compartir su nivel de energía social, participar en eventos,
-              comunidades, sorteos y chats. Esta política explica qué datos recogemos,
+              comunidades y chats. Esta política explica qué datos recogemos,
               para qué los usamos y qué derechos tienes sobre ellos.
             </p>
           </section>
@@ -60,7 +60,6 @@ export default function PrivacyPolicyPage() {
               <li><strong className="text-surface-text">Perfil:</strong> nombre de usuario, biografía, foto de perfil, intereses y nivel de batería social.</li>
               <li><strong className="text-surface-text">Contenido que generas:</strong> mensajes, imágenes que envías en chats, publicaciones en comunidades, participación en pools y eventos.</li>
               <li><strong className="text-surface-text">Ubicación:</strong> sólo si nos das permiso explícito, para mostrarte eventos cercanos o funciones de localización en pools activos.</li>
-              <li><strong className="text-surface-text">Sorteos:</strong> en cuáles participas, si ganas y el estado del premio. Si organizas uno, el nombre y el contacto que indiques se publican en sus bases.</li>
               {PAYMENTS_ENABLED && (
                 <li><strong className="text-surface-text">Pagos:</strong> tus compras, suscripciones, movimientos de saldo y aportaciones (importe, fecha y referencia). Los datos de tu tarjeta los gestionan Google Play o Stripe: nosotros no los vemos ni los guardamos.</li>
               )}
@@ -84,10 +83,10 @@ export default function PrivacyPolicyPage() {
             <h2 className="text-surface-text font-display font-semibold text-lg mb-2">4. Para qué usamos tus datos</h2>
             <ul className="list-disc pl-5 space-y-1.5">
               <li>Crear y mantener tu cuenta y perfil.</li>
-              <li>Mostrarte contenido relevante (eventos, sorteos, comunidades) según tus intereses y ubicación aproximada.</li>
+              <li>Mostrarte contenido relevante (eventos, comunidades) según tus intereses y ubicación aproximada.</li>
               <li>Permitir la mensajería y funciones sociales entre usuarios.</li>
               <li>Enviarte notificaciones que hayas activado.</li>
-              <li>{PAYMENTS_ENABLED ? 'Gestionar sorteos, pagos y suscripciones, y cumplir las obligaciones fiscales.' : 'Gestionar sorteos y cumplir las obligaciones legales.'}</li>
+              <li>{PAYMENTS_ENABLED ? 'Gestionar pagos y suscripciones, y cumplir las obligaciones fiscales.' : 'Cumplir las obligaciones legales.'}</li>
               <li>Mantener la seguridad de la plataforma y prevenir el uso indebido.</li>
             </ul>
           </section>
@@ -101,9 +100,7 @@ export default function PrivacyPolicyPage() {
               datos en nuestro nombre bajo sus propias políticas de seguridad.{' '}
               {PAYMENTS_ENABLED && `Los pagos los procesan Google Play y Stripe; si aportas a una
                 comunidad, quien la creó recibe los datos de ese pago que Stripe le muestre. `}
-              Si ganas un sorteo, tu nombre de
-              usuario se publica en él y, para comprobar el resultado, los participantes se
-              publican solo con un identificador anónimo. Tu nombre de usuario, foto y contenido que
+              Tu nombre de usuario, foto y contenido que
               publiques en espacios sociales (comunidades, eventos, chats de grupo) son
               visibles para otros usuarios según la configuración de privacidad que elijas.
             </p>

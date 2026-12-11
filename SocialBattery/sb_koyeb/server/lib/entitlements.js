@@ -1,11 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────
 // Qué incluye cada suscripción
 // ─────────────────────────────────────────────────────────────────────────
-//   · Gratis: 1 actividad activa (evento o sorteo) en total.
-//   · Enterprise: hasta 4 activas por comunidad, sorteos Community,
-//     colaboraciones económicas y panel avanzado. Sin anuncios.
-//   · Volt: sin anuncios, Volts semanales, crear grupos del localizador y 3
-//     papeletas en los sorteos Volt.
+//   · Gratis: 1 evento activo en total.
+//   · Enterprise: hasta 4 activos por comunidad, colaboraciones económicas y
+//     panel avanzado. Sin anuncios.
+//   · Volt: sin anuncios, Volts semanales y crear grupos del localizador.
 //
 // Con los pagos apagados (PAYMENTS_ENABLED) nadie puede suscribirse y todo está
 // abierto, con un tope de actividades por cuenta para que nadie acapare la app
@@ -54,7 +53,7 @@ async function assertCanCreateActivity(userId, communityId) {
     const mine = await countActive('user_active_activity_count', { p_user_id: userId });
     if (mine >= FREE_ACTIVE_ACTIVITY_LIMIT) {
       throw new EntitlementError(
-        'Con el plan gratis puedes tener 1 evento o sorteo activo. Suscríbete a Enterprise para tener hasta 4 por comunidad.',
+        'Con el plan gratis puedes tener 1 evento activo. Suscríbete a Enterprise para tener hasta 4 por comunidad.',
         { code: 'enterprise_required', feature: 'activities', active_activity_count: mine, active_activity_limit: FREE_ACTIVE_ACTIVITY_LIMIT });
     }
   }
@@ -62,7 +61,7 @@ async function assertCanCreateActivity(userId, communityId) {
     const mine = await countActive('user_active_activity_count', { p_user_id: userId });
     if (mine >= LAUNCH_ACTIVE_ACTIVITY_LIMIT) {
       throw new EntitlementError(
-        `Ya tienes ${mine} eventos o sorteos activos, el máximo por cuenta es ${LAUNCH_ACTIVE_ACTIVITY_LIMIT}. Espera a que alguno acabe antes de crear otro.`,
+        `Ya tienes ${mine} eventos activos, el máximo por cuenta es ${LAUNCH_ACTIVE_ACTIVITY_LIMIT}. Espera a que alguno acabe antes de crear otro.`,
         { code: 'activity_cap_reached', active_activity_count: mine, active_activity_limit: LAUNCH_ACTIVE_ACTIVITY_LIMIT },
         400);
     }
@@ -70,7 +69,7 @@ async function assertCanCreateActivity(userId, communityId) {
   const count = await getActiveActivityCount(communityId);
   if (count >= ACTIVE_ACTIVITY_LIMIT_PER_COMMUNITY) {
     throw new EntitlementError(
-      `Ya tienes ${count}/${ACTIVE_ACTIVITY_LIMIT_PER_COMMUNITY} actividades activas en esta comunidad (eventos + sorteos). Espera a que alguna acabe o finalízala antes de crear otra.`,
+      `Ya tienes ${count}/${ACTIVE_ACTIVITY_LIMIT_PER_COMMUNITY} eventos activos en esta comunidad. Espera a que alguno acabe o cancélalo antes de crear otro.`,
       { code: 'activity_cap_reached', active_activity_count: count, active_activity_limit: ACTIVE_ACTIVITY_LIMIT_PER_COMMUNITY },
       400);
   }
