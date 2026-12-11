@@ -504,7 +504,37 @@ function readEventFields(body, { createdAt = new Date() } = {}) {
     price: number(body.price),
     additional_info: body.additional_info?.trim() || null,
     max_attendees: maxAttendees,
+    ...readTicketFields(body, fail),
   };
+}
+
+// Entradas del evento: 'none', 'qr' (entrada gratis con QR al apuntarse) o
+// 'link' (enlace a la web donde se venden). Si no llega ticket_mode no se
+// toca nada (clientes antiguos).
+const TICKET_MODES = ['none', 'qr', 'link'];
+
+function readTicketFields(body, fail) {
+  const mode = body.ticket_mode;
+  if (mode == null || mode === '') return {};
+  if (!TICKET_MODES.includes(mode)) fail('Tipo de entrada no válido');
+  if (mode !== 'link') return { tickets_enabled: mode === 'qr', ticket_url: null };
+  const url = normalizeWebUrl(body.ticket_url);
+  if (!url) fail('Pon un enlace válido a la web de venta de entradas');
+  return { tickets_enabled: false, ticket_url: url };
+}
+
+// Solo enlaces http(s) a un dominio de verdad; sin esquema se asume https.
+function normalizeWebUrl(value) {
+  let raw = String(value || '').trim();
+  if (!raw || raw.length > 500) return null;
+  if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
+  try {
+    const parsed = new URL(raw);
+    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname.includes('.')) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 async function storeEventCover(file, userId) {
@@ -926,6 +956,110 @@ router.post('/events/:id/leave', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[community] POST /events/:id/leave error:', err);
     res.status(500).json({ error: communityErrorMessage(err, 'Error al salir del evento') });
+  }
+});
+
+// ── Entradas con QR ─────────────────────────────────────────────────────────
+// Quien se apunta a un evento con entradas (tickets_enabled) tiene una entrada
+// con un código propio en event_tickets, que solo lee el servidor. La entrada
+// se crea la primera vez que se pide, así también la tienen los que ya
+// estaban apuntados cuando el organizador activó las entradas. Al
+// desapuntarse se borra sola (FK en cascada).
+const TICKET_EVENT_COLUMNS = 'id, title, event_date, ends_at, location, cover_image_url, organization, cancelled_at, tickets_enabled, creator_id, community:communities!community_events_community_id_fkey(id, name)';
+// Lo que lleva el QR. El escáner de la puerta leerá este formato.
+const TICKET_QR_PREFIX = 'SBT1:';
+// Un evento sin fecha fin sigue en "Mis entradas" unas horas tras empezar.
+const TICKET_GRACE_HOURS = 12;
+
+async function ensureTickets(userId, eventIds) {
+  if (!eventIds.length) return new Map();
+  const { error: upsertError } = await supabase
+    .from('event_tickets')
+    .upsert(eventIds.map(eventId => ({ event_id: eventId, user_id: userId })),
+      { onConflict: 'event_id,user_id', ignoreDuplicates: true });
+  if (upsertError) throw upsertError;
+  const rows = await selectInChunks(eventIds, part => supabase
+    .from('event_tickets')
+    .select('event_id, code, created_at, checked_in_at')
+    .eq('user_id', userId).in('event_id', part).order('event_id'));
+  return new Map(rows.map(row => [row.event_id, row]));
+}
+
+function formatTicket(ticket, event) {
+  return {
+    code: ticket.code,
+    short_code: ticket.code.slice(0, 8).toUpperCase(),
+    qr_payload: `${TICKET_QR_PREFIX}${ticket.code}`,
+    created_at: ticket.created_at,
+    checked_in_at: ticket.checked_in_at,
+    event: {
+      id: event.id,
+      title: event.title,
+      event_date: event.event_date,
+      ends_at: event.ends_at,
+      location: event.location,
+      cover_image_url: event.cover_image_url || null,
+      organization: event.organization || null,
+      cancelled_at: event.cancelled_at || null,
+      community_name: event.community?.name || null,
+    },
+  };
+}
+
+function ticketStillUseful(event, now = Date.now()) {
+  const end = event.ends_at
+    ? new Date(event.ends_at).getTime()
+    : new Date(event.event_date).getTime() + TICKET_GRACE_HOURS * 3600 * 1000;
+  return !event.cancelled_at && end > now;
+}
+
+// GET /api/community/events/:id/ticket — la entrada del usuario para un evento.
+router.get('/events/:id/ticket', requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  try {
+    const { data: event, error } = await supabase
+      .from('community_events').select(TICKET_EVENT_COLUMNS).eq('id', req.params.id).maybeSingle();
+    if (error) throw error;
+    if (!event || !event.tickets_enabled) {
+      return res.status(404).json({ error: 'Este evento no tiene entradas' });
+    }
+    const { data: attendee, error: attendeeError } = await supabase
+      .from('community_event_attendees').select('user_id')
+      .eq('event_id', event.id).eq('user_id', userId).maybeSingle();
+    if (attendeeError) throw attendeeError;
+    if (!attendee) return res.status(403).json({ error: 'Apúntate al evento para tener tu entrada' });
+
+    const tickets = await ensureTickets(userId, [event.id]);
+    res.json({ ticket: formatTicket(tickets.get(event.id), event) });
+  } catch (err) {
+    console.error('[community] GET /events/:id/ticket error:', err);
+    res.status(500).json({ error: communityErrorMessage(err, 'Error al obtener la entrada') });
+  }
+});
+
+// GET /api/community/tickets — "Mis entradas": eventos con entradas a los que
+// el usuario está apuntado y que aún no han terminado (sin los suyos propios).
+router.get('/tickets', requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  try {
+    const attending = await fetchAll(() => supabase
+      .from('community_event_attendees').select('event_id')
+      .eq('user_id', userId).order('event_id'));
+    const events = (await selectInChunks(attending.map(a => a.event_id), part => supabase
+      .from('community_events').select(TICKET_EVENT_COLUMNS)
+      .in('id', part).eq('tickets_enabled', true).order('id')))
+      .filter(event => event.creator_id !== userId && ticketStillUseful(event))
+      .sort((a, b) => new Date(a.event_date) - new Date(b.event_date));
+
+    const tickets = await ensureTickets(userId, events.map(event => event.id));
+    res.json({
+      tickets: events
+        .filter(event => tickets.has(event.id))
+        .map(event => formatTicket(tickets.get(event.id), event)),
+    });
+  } catch (err) {
+    console.error('[community] GET /tickets error:', err);
+    res.status(500).json({ error: communityErrorMessage(err, 'Error al obtener tus entradas') });
   }
 });
 
@@ -1537,7 +1671,7 @@ router.get('/events/:id', requireAuth, async (req, res) => {
       .select(`
         id, title, description, category, categories, event_date, ends_at, location, lat, lng, organization,
         cover_image_url, url, price, additional_info, max_attendees, creator_id, community_id, created_at,
-        promotion_plan, notification_count, notification_sent_count, cancelled_at, cancel_reason,
+        tickets_enabled, ticket_url, promotion_plan, notification_count, notification_sent_count, cancelled_at, cancel_reason,
         creator:users!community_events_creator_id_fkey(username),
         community:communities!community_events_community_id_fkey(id, name, organization)
       `)
@@ -3387,6 +3521,25 @@ router.post('/events/:id/url-click', requireAuth, async (req, res) => {
   }
 });
 
+// Click en "Comprar entradas" (enlace a la web de venta). Mismo esquema que
+// url-click: contador acumulado + registro con hora para las gráficas.
+router.post('/events/:id/ticket-click', requireAuth, async (req, res) => {
+  const eventId = req.params.id;
+  try {
+    const { error } = await supabase.rpc('increment_event_ticket_url_clicks', { p_id: eventId });
+    if (error) throw error;
+    supabase.from('promo_metric_events')
+      .insert({ kind: 'event_ticket_click', target_id: eventId, user_id: req.user.id })
+      .then(({ error: logErr }) => {
+        if (logErr) console.warn('[community] event_ticket_click log insert failed:', logErr.message);
+      });
+    res.status(204).end();
+  } catch (err) {
+    console.error('[community] POST /events/:id/ticket-click', err);
+    res.status(204).end();
+  }
+});
+
 // Fase 123 — click en el banner del menú principal (exclusivo Ultra).
 // Se dispara desde HomePage.jsx cuando el usuario tapea el panel del
 // evento notificado hoy. Contador ingenuo, no personas únicas — mismo
@@ -3475,7 +3628,7 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
 
     const eventsRes = await supabase
       .from('community_events')
-      .select('id, title, event_date, ends_at, created_at, categories, promotion_plan, notification_count, notification_sent_count, audience_interested_only, audience_radius_km, url, url_click_count, ultra_banner_views, ultra_banner_clicks, cancelled_at')
+      .select('id, title, event_date, ends_at, created_at, categories, promotion_plan, notification_count, notification_sent_count, audience_interested_only, audience_radius_km, url, url_click_count, ticket_url, ticket_url_click_count, tickets_enabled, ultra_banner_views, ultra_banner_clicks, cancelled_at')
       .eq('community_id', communityId)
       .order('event_date', { ascending: false });
     if (eventsRes.error) throw eventsRes.error;
@@ -3584,6 +3737,11 @@ router.get('/communities/:id/dashboard', requireAuth, async (req, res) => {
         // un contador ingenuo (cada tap suma) no personas únicas.
         url: e.url || null,
         url_clicks: Number(e.url_click_count || 0),
+        // Fase 138 — enlace a la web de venta de entradas y sus clicks, y si
+        // el evento da entradas con QR.
+        ticket_url: e.ticket_url || null,
+        ticket_clicks: Number(e.ticket_url_click_count || 0),
+        tickets_enabled: Boolean(e.tickets_enabled),
         // Fase 123 — banner del menú principal (exclusivo Ultra). Views
         // y clicks son contadores ingenuos (misma filosofía que
         // url_clicks arriba). El frontend solo los pinta si el plan es
@@ -3730,6 +3888,11 @@ const METRIC_SOURCES = {
     url_clicks: {
       table: 'promo_metric_events', ts_col: 'created_at',
       filter: (q, id) => q.eq('kind', 'event_url_click').eq('target_id', id),
+    },
+    // "Comprar entradas" (fase 138).
+    ticket_clicks: {
+      table: 'promo_metric_events', ts_col: 'created_at',
+      filter: (q, id) => q.eq('kind', 'event_ticket_click').eq('target_id', id),
     },
   },
   // Comunidad ──────────────────────────────────────────────────────────

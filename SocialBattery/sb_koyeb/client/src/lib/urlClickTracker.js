@@ -33,6 +33,8 @@ const BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const PATHS = {
   community: id => `/community/communities/${encodeURIComponent(id)}/url-click`,
   event:     id => `/community/events/${encodeURIComponent(id)}/url-click`,
+  // "Comprar entradas" (web de venta del evento, fase 138).
+  event_ticket: id => `/community/events/${encodeURIComponent(id)}/ticket-click`,
 };
 
 // Cache de sesión: se recupera una sola vez al montar el módulo (el
@@ -54,7 +56,7 @@ async function getToken() {
   return _tokenCache;
 }
 
-// Envía el ping. `kind` = 'community' | 'event'. No lanza:
+// Envía el ping. `kind` = 'community' | 'event' | 'event_ticket'. No lanza:
 // cualquier error se silencia. No devuelve nada útil — es fire-and-forget.
 export async function trackUrlClick(kind, id) {
   const build = PATHS[kind];

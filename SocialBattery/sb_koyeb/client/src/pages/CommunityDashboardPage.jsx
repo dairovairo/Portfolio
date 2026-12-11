@@ -329,7 +329,7 @@ export function EventCardCompact({ event, onOpen }) {
   const { t, lang } = useTranslation();
   const plan = PLAN_STYLE[event.promotion_plan] || PLAN_STYLE.basic;
   const bannerClicks = Number(event.ultra_banner_clicks || 0);
-  const urlClicks = Number(event.url_clicks || 0);
+  const urlClicks = Number(event.url_clicks || 0) + Number(event.ticket_clicks || 0);
   const totalClicks = (event.clicks?.total || 0) + bannerClicks + urlClicks;
 
   return (
@@ -476,6 +476,37 @@ export function EventCard({ event, onOpen, onRenew, onEnd }) {
               </div>
               <p className="text-[10px] text-surface-muted leading-relaxed">
                 {t('dashboardDetail.urlExplain')}
+              </p>
+            </div>
+          )}
+
+          {/* Fase 138 — clicks en "Comprar entradas" (web de venta externa). */}
+          {event.ticket_url && (
+            <div className="bg-amber-400/5 border border-amber-400/20 rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-mono text-amber-300/80 uppercase tracking-wide">
+                  {t('dashboardDetail.ticketBlockTitle')}
+                </p>
+                <a
+                  href={event.ticket_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[10px] font-mono text-surface-muted hover:text-amber-300 truncate max-w-[55%]"
+                  title={event.ticket_url}
+                >
+                  {event.ticket_url}
+                </a>
+              </div>
+              <div className="flex items-baseline gap-3">
+                <p className="font-display font-bold text-amber-300 text-2xl">
+                  {fmt(event.ticket_clicks, lang)}
+                </p>
+                <p className="text-[11px] font-mono text-surface-muted">
+                  {event.ticket_clicks === 1 ? t('dashboardDetail.ticketClickOne') : t('dashboardDetail.ticketClickMany')}
+                </p>
+              </div>
+              <p className="text-[10px] text-surface-muted leading-relaxed">
+                {t('dashboardDetail.ticketExplain')}
               </p>
             </div>
           )}

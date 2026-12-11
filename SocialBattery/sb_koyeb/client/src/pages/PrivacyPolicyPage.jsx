@@ -59,6 +59,7 @@ export default function PrivacyPolicyPage() {
               <li><strong className="text-surface-text">Cuenta:</strong> email y contraseña (o, si inicias sesión con Google, tu nombre, email y foto de perfil asociados a tu cuenta de Google).</li>
               <li><strong className="text-surface-text">Perfil:</strong> nombre de usuario, biografía, foto de perfil, intereses y nivel de batería social.</li>
               <li><strong className="text-surface-text">Contenido que generas:</strong> mensajes, imágenes que envías en chats, publicaciones en comunidades, participación en pools y eventos.</li>
+              <li><strong className="text-surface-text">Entradas:</strong> si te apuntas a un evento con entrada QR, guardamos el código de tu entrada y, cuando se use, la hora en que se validó. Solo lo ves tú; el organizador podrá comprobarlo en la puerta.</li>
               <li><strong className="text-surface-text">Ubicación:</strong> sólo si nos das permiso explícito, para mostrarte eventos cercanos o funciones de localización en pools activos.</li>
               {PAYMENTS_ENABLED && (
                 <li><strong className="text-surface-text">Pagos:</strong> tus compras, suscripciones, movimientos de saldo y aportaciones (importe, fecha y referencia). Los datos de tu tarjeta los gestionan Google Play o Stripe: nosotros no los vemos ni los guardamos.</li>

@@ -202,16 +202,21 @@ select {
   100% { box-shadow: 0 0 0 0 rgba(45, 212, 220, 0.55), 0 0 0 4px rgba(45, 212, 220, 0.18); }
 }
 
-/* ── Banner volador de sorteo Light — cruza la pantalla de izq. a dcha. ──── */
-@keyframes raffleFlyover {
-  0%   { transform: translateX(-40vw); opacity: 0; }
-  8%   { opacity: 1; }
-  92%  { opacity: 1; }
-  100% { transform: translateX(140vw); opacity: 0; }
+/* ── Cohete del evento cerca — cruza la pantalla de izq. a dcha. ─────────── */
+/* Ver components/EventRocketFlyover.jsx */
+@keyframes eventFlyover {
+  0%   { transform: translateX(-100%); opacity: 0; }
+  6%   { opacity: 1; }
+  94%  { opacity: 1; }
+  100% { transform: translateX(100vw); opacity: 0; }
 }
 
-.raffle-flyover {
-  animation: raffleFlyover 9s linear forwards;
+.event-flyover {
+  animation: eventFlyover 7s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-flyover { display: none; }
 }
 
 .tutorial-highlight {

@@ -37,6 +37,8 @@ const METRIC_CATALOG = {
       show: (ev) => ev?.promotion_plan === 'ultra' },
     { key: 'url_clicks',    label: '🔗 Clicks al enlace',
       show: (ev) => !!ev?.url },
+    { key: 'ticket_clicks', label: '🎟️ Comprar entradas',
+      show: (ev) => !!ev?.ticket_url },
   ],
   community: [
     // Métricas AGREGADAS de toda la comunidad — resumen que antes solo

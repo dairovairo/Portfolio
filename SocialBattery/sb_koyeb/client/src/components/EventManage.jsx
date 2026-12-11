@@ -3,6 +3,8 @@ import LocationPicker from './LocationPicker';
 import { api } from '../lib/api';
 import { useToast } from '../context/ToastContext';
 import { useTranslation } from '../i18n';
+import TicketModeField from './TicketModeField';
+import { normalizeTicketUrl, ticketModeOf } from '../lib/tickets';
 
 const INPUT = 'w-full bg-surface-bg border border-surface-border rounded-xl px-4 py-3 text-surface-text placeholder-slate-600 text-sm focus:outline-none focus:border-accent-primary/50 transition-colors';
 
@@ -58,6 +60,8 @@ export function EditEventModal({ event, onClose, onSaved }) {
     price: event.price != null ? String(event.price) : '',
     additional_info: event.additional_info || '',
     max_attendees: event.max_attendees || 50,
+    ticket_mode: ticketModeOf(event),
+    ticket_url: event.ticket_url || '',
   });
   const [cover, setCover] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -80,6 +84,10 @@ export function EditEventModal({ event, onClose, onSaved }) {
   async function save() {
     if (!form.title.trim() || !form.event_date || !form.location.trim()) {
       setError(t('communityDetail.errFillRequired'));
+      return;
+    }
+    if (form.ticket_mode === 'link' && !normalizeTicketUrl(form.ticket_url)) {
+      setError(t('tickets.errLink'));
       return;
     }
     setSaving(true);
@@ -143,6 +151,12 @@ export function EditEventModal({ event, onClose, onSaved }) {
         <Field label="URL">
           <input type="url" value={form.url} onChange={set('url')} maxLength={500} className={INPUT} />
         </Field>
+        <TicketModeField
+          mode={form.ticket_mode}
+          url={form.ticket_url}
+          onChange={(ticket_mode, ticket_url) => setForm(f => ({ ...f, ticket_mode, ticket_url }))}
+          inputClassName={INPUT}
+        />
         <Field label={t('communityDetail.evExtraInfoLabel')}>
           <textarea value={form.additional_info} onChange={set('additional_info')} rows={3} maxLength={1000} className={`${INPUT} resize-none`} />
         </Field>
