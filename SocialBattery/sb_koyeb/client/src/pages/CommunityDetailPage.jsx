@@ -15,6 +15,8 @@ import { PAYMENTS_ENABLED } from '../lib/features';
 import FreePromoToggle from '../components/FreePromo';
 import { CATEGORIES, OTHER_CATEGORY, getCategoryEmoji } from '../constants/categories';
 import { useTranslation } from '../i18n';
+import TicketModeField from '../components/TicketModeField';
+import { normalizeTicketUrl } from '../lib/tickets';
 
 function normalizeText(value = '') {
   return String(value ?? '')
@@ -296,6 +298,8 @@ function CreateCommunityEventModal({ onClose, onCreate, communityName, community
     lng: null,
     url: '',
     price: '',
+    ticket_mode: 'none',
+    ticket_url: '',
     additional_info: '',
     promotion_plan: 'basic',
     notification_count: 500,
@@ -357,6 +361,10 @@ function CreateCommunityEventModal({ onClose, onCreate, communityName, community
     }
     if (new Date(form.ends_at) <= new Date(form.event_date)) {
       setError('La fecha fin debe ser posterior al inicio');
+      return;
+    }
+    if (form.ticket_mode === 'link' && !normalizeTicketUrl(form.ticket_url)) {
+      setError(t('tickets.errLink'));
       return;
     }
     setError('');
@@ -552,6 +560,12 @@ function CreateCommunityEventModal({ onClose, onCreate, communityName, community
               className="w-full bg-surface-bg border border-surface-border rounded-xl px-4 py-3 text-surface-text placeholder-slate-600 text-sm focus:outline-none focus:border-accent-primary/50 transition-colors"
             />
           </div>
+          <TicketModeField
+            mode={form.ticket_mode}
+            url={form.ticket_url}
+            onChange={(ticket_mode, ticket_url) => setForm(f => ({ ...f, ticket_mode, ticket_url }))}
+            inputClassName="w-full bg-surface-bg border border-surface-border rounded-xl px-4 py-3 text-surface-text placeholder-slate-600 text-sm focus:outline-none focus:border-accent-primary/50 transition-colors"
+          />
           <div>
             <label className="block text-xs font-mono text-surface-muted mb-1.5">
               {t('communityDetail.evExtraInfoLabel')} <span className="text-slate-600">{t('community.fieldOptional')}</span>

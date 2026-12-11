@@ -141,6 +141,8 @@ export default function TermsPage() {
                 <li><strong className="text-surface-text">Aportaciones.</strong> Apoyar económicamente a una comunidad es voluntario y no da ventajas dentro de la app. El dinero lo recibe directamente el creador de la comunidad en su propia cuenta de Stripe, sin comisión de SocialBattery; las dudas y devoluciones se tratan con esa persona.</li>
               )}
               <li><strong className="text-surface-text">Eventos.</strong> Los eventos los organiza quien los publica, que puede modificarlos o cancelarlos. Si lo hace, se avisa a quienes se apuntaron. Las entradas o pagos externos se gestionan con el organizador.</li>
+              <li><strong className="text-surface-text">Entradas con QR.</strong> Si el organizador lo activa, al apuntarte recibes una entrada gratuita con un código QR personal. La emite el organizador, que decide el acceso al evento; no la compartas, porque cualquiera con el código podría usarla. Si te desapuntas o el evento se cancela, la entrada deja de valer.</li>
+              <li><strong className="text-surface-text">Venta en otras webs.</strong> El botón "Comprar entradas" abre la web que indica el organizador. SocialBattery no vende esas entradas ni interviene en la compra: el precio, las condiciones y las devoluciones son cosa de esa web y del organizador.</li>
             </ul>
           </section>
 

@@ -11,6 +11,7 @@ import BadgeUnlockModal from '../components/BadgeUnlockModal';
 import TutorialOverlay from '../components/TutorialOverlay';
 import BottomNav from '../components/BottomNav';
 import DiscoverSection from '../components/DiscoverSection';
+import EventRocketFlyover from '../components/EventRocketFlyover';
 import { getBatteryColor, formatRelativeTime, getEffectiveBatteryLevel, isBatteryExpired } from '../lib/battery';
 import { supabase } from '../lib/supabase';
 import { isOnline, useFriendsOnline } from '../hooks/usePresence';
@@ -458,6 +459,16 @@ export default function HomePage() {
       .catch(() => {});
   }, []);
 
+  // Tocar la barra del evento o el cohete que la anuncia. Fase 123 — ping
+  // fire-and-forget para contar el click en el banner del menú principal
+  // (exclusivo Ultra, ver GET /notifications/today-event); se navega sin
+  // esperar, así el usuario no percibe latencia.
+  function openTodayEvent() {
+    if (!todayEvent) return;
+    api.post(`/community/events/${todayEvent.id}/ultra-banner-click`, {}).catch(() => {});
+    navigate(`/community/event/${todayEvent.id}`);
+  }
+
   // Realtime subscriptions
   useEffect(() => {
     if (!profile?.id) return;
@@ -669,18 +680,11 @@ export default function HomePage() {
 
       {/* Panel fino de evento notificado hoy — un único evento por día */}
       {todayEvent && (
+        <EventRocketFlyover event={todayEvent} onOpen={openTodayEvent} />
+      )}
+      {todayEvent && (
         <button
-          onClick={() => {
-            // Fase 123 — ping fire-and-forget al backend para contar el
-            // click en el banner del menú principal (exclusivo Ultra —
-            // el endpoint solo llega hasta aquí cuando el evento es
-            // Ultra, ver GET /notifications/today-event). Usamos
-            // fetch keepalive vía api.post; el navigate se llama
-            // inmediatamente después sin await, así el usuario no
-            // percibe latencia.
-            api.post(`/community/events/${todayEvent.id}/ultra-banner-click`, {}).catch(() => {});
-            navigate(`/community/event/${todayEvent.id}`);
-          }}
+          onClick={openTodayEvent}
           className="w-full border-b border-surface-border bg-accent-primary/8 hover:bg-accent-primary/12 transition-colors text-left"
         >
           <div className="max-w-lg mx-auto px-4 py-2 flex items-center justify-between gap-3">

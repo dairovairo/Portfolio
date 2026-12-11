@@ -35,6 +35,7 @@ import LandingPage from './pages/LandingPage';
 import ShopPage from './pages/ShopPage';
 import WalletPage from './pages/WalletPage';
 import CalendarPage from './pages/CalendarPage';
+import MyTicketsPage from './pages/MyTicketsPage';
 import { CommunityNotificationsProvider } from './context/CommunityNotificationsContext';
 import { PoolChatNotificationsProvider } from './context/PoolChatNotificationsContext';
 import { PoolInviteNotificationsProvider } from './context/PoolInviteNotificationsContext';
@@ -221,6 +222,7 @@ function AppRoutes() {
       <Route path="/shop"                     element={<ShopPage />} />
       <Route path="/wallet"                   element={PAYMENTS_ENABLED ? <WalletPage /> : <Navigate to="/shop" replace />} />
       <Route path="/calendar"                 element={<CalendarPage />} />
+      <Route path="/tickets"                  element={<MyTicketsPage />} />
       <Route path="/community"               element={<CommunityPage />} />
       <Route path="/community/event-publicidad" element={<EventAdConfigPage />} />
       <Route path="/community/event/:eventId"  element={<EventDetailPage />} />

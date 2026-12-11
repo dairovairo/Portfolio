@@ -16,6 +16,8 @@ import { getBatteryColor, getEffectiveBatteryLevel } from '../lib/battery';
 import PhotoSourceMenu from '../components/PhotoSourceMenu';
 import ReportModal from '../components/ReportModal';
 import { CancelEventModal, EditEventModal } from '../components/EventManage';
+import { EventTicketModal } from '../components/EventTicket';
+import { normalizeTicketUrl, ticketHost } from '../lib/tickets';
 import { formatEurFromCents } from '../lib/adPricing';
 import { PAYMENTS_ENABLED } from '../lib/features';
 import { supabase } from '../lib/supabase';
@@ -440,6 +442,7 @@ export default function EventDetailPage() {
   const [updates, setUpdates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
+  const [showTicket, setShowTicket] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [liking, setLiking] = useState(false);
   const [reminderSaving, setReminderSaving] = useState(false);
@@ -601,6 +604,8 @@ export default function EventDetailPage() {
   const isPaidPromotion = event?.promotion_plan === 'premium' || event?.promotion_plan === 'ultra';
   const isCancelled = Boolean(event?.cancelled_at);
   const canManage = isCreator && !isPast && !isCancelled;
+  const ticketUrl = !isPast && !isCancelled ? normalizeTicketUrl(event?.ticket_url) : null;
+  const hasQrTickets = Boolean(event?.tickets_enabled) && !isCancelled;
 
   // ── Actions ────────────────────────────────────────────────────────────────
   function openPromotion() {
@@ -677,8 +682,10 @@ export default function EventDetailPage() {
     setJoining(true);
     try {
       await api.post(`/community/events/${eventId}/join`, {});
-      showToast(t('eventDetail.joinedToast'), 'success');
+      showToast(t(event?.tickets_enabled ? 'tickets.joinedToast' : 'eventDetail.joinedToast'), 'success');
       await fetchEvent();
+      // Con entradas, se enseña la suya nada más apuntarse.
+      if (event?.tickets_enabled) setShowTicket(true);
       refreshJoinedCommunities(); // actualiza attendingEventIdsRef para recibir badges
     } catch (e) {
       showToast(e.message || t('eventDetail.joinError'), 'error');
@@ -1044,6 +1051,38 @@ export default function EventDetailPage() {
           </div>
         </div>
 
+        {/* Entradas (fase 138): enlace a la web de venta o entrada con QR */}
+        {ticketUrl && (
+          <div className="space-y-1.5">
+            <a
+              href={ticketUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => trackUrlClick('event_ticket', event.id)}
+              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-sm font-display font-bold transition-all active:scale-[0.98]"
+            >
+              🎟️ {t('tickets.buyBtn')}
+            </a>
+            <p className="text-[11px] text-surface-muted text-center leading-relaxed">
+              {t('tickets.buyHint', { host: ticketHost(ticketUrl) })}
+            </p>
+          </div>
+        )}
+        {hasQrTickets && isJoined && !isCreator && (
+          <button
+            type="button"
+            onClick={() => setShowTicket(true)}
+            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-accent-primary/40 bg-accent-primary/10 text-accent-glow text-sm font-display font-bold hover:bg-accent-primary/15 transition-all active:scale-[0.98]"
+          >
+            🎟️ {t('tickets.myTicketBtn')}
+          </button>
+        )}
+        {hasQrTickets && !isPast && (isCreator || !isJoined) && (
+          <p className="text-[11px] text-surface-muted text-center leading-relaxed">
+            🎟️ {t(isCreator ? 'tickets.creatorHint' : 'tickets.joinHint')}
+          </p>
+        )}
+
         {/* Event details */}
         <div className="bg-surface-card border border-surface-border rounded-2xl px-4">
 
@@ -1240,6 +1279,9 @@ export default function EventDetailPage() {
       </main>
 
 
+      {showTicket && event && (
+        <EventTicketModal eventId={event.id} onClose={() => setShowTicket(false)} />
+      )}
       {manageModal === 'edit' && (
         <EditEventModal event={event} onClose={() => setManageModal(null)} onSaved={fetchEvent} />
       )}

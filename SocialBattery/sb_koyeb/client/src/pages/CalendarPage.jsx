@@ -253,6 +253,13 @@ export default function CalendarPage() {
             <p className="text-xs text-surface-muted font-mono">{t('calendar.subtitle')}</p>
           </div>
           <button
+            onClick={() => navigate('/tickets')}
+            className="flex-shrink-0 text-xs font-display font-semibold px-3 py-1.5 rounded-lg border border-surface-border text-surface-muted hover:border-accent-primary/50 hover:text-surface-text transition-colors"
+            title={t('tickets.pageTitle')}
+          >
+            🎟️ {t('tickets.calendarBtn')}
+          </button>
+          <button
             onClick={goToToday}
             className="flex-shrink-0 text-xs font-display font-semibold px-3 py-1.5 rounded-lg border border-surface-border text-surface-muted hover:border-accent-primary/50 hover:text-surface-text transition-colors"
           >

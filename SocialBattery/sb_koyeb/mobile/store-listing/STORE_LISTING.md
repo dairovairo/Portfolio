@@ -56,6 +56,7 @@ ES:
 > 💬 Chatear en privado, en grupos o en el chat de tu comunidad
 > 📍 Apuntarte a quedadas ("pools") organizadas por otros usuarios cerca de ti
 > 📅 Descubrir eventos y recibir recordatorios antes de que empiecen
+> 🎟️ Tener tu entrada con QR para los eventos a los que te apuntas
 > 👥 Unirte a comunidades con tus mismos intereses
 > 🏅 Ganar insignias y personalizar tu propia mascota
 >
@@ -79,6 +80,7 @@ EN:
 > 💬 Chat privately, in groups or in your community chat
 > 📍 Join hangouts ("pools") organized by people near you
 > 📅 Discover events and get reminders before they start
+> 🎟️ Get a QR ticket for the events you sign up for
 > 👥 Join communities that share your interests
 > 🏅 Earn badges and customize your own mascot
 >
